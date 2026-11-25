@@ -64,11 +64,18 @@ Source is split into small modules, bundled by esbuild into one IIFE userscript.
    (thumbnail-size video + title + play/pause + close). The page underneath navigates
    normally (home, search, channels) while the same `<video>` keeps playing. Tap bar →
    navigate back to the watch URL, expanded. Swipe bar sideways or tap ✕ → stop + close.
-   Implementation: keep the player node alive by moving it into the dock container
-   instead of letting YouTube's SPA tear it down; if YouTube destroys it anyway, the dock
-   re-creates playback from the saved video ID + timestamp. Highest-risk module — must
-   pass browser test (playback continues across 3 navigations) or ships disabled, with
-   PiP as the fallback.
+   Implementation (validated by spike 2026-11-25): YouTube's SPA destroys the `<video>`
+   when leaving the watch page, so the watch page is never left. On dock, add class
+   `ct-docked` to `<html>` (CSS pins `#player-container-id` as a 160×90 bar above the
+   bottom edge) and open a same-origin `<iframe id="ct-browse">` (m.youtube.com allows
+   SAMEORIGIN framing) covering the rest of the screen, starting at `/`. Browsing happens
+   inside the frame; the parent's video keeps playing. The script also runs inside the
+   frame (frame mode, `window.top !== window`): it only prunes ads, hides UI clutter and
+   intercepts taps on `/watch` links, posting `{ct:'play', href}` to the parent. Parent
+   then removes the frame, undocks and clicks a temporary `<a href>` so YouTube's own SPA
+   loads the new video in the same player. Tap dock → undock (frame removed). ✕ → pause +
+   undock. Must pass browser test (playback continues across 3 in-frame navigations) or
+   ships disabled, with PiP as the fallback.
 6. **`ui.css` + `ui.js` — app-like screen.**
    Hides: "Open app" / Premium mealbar upsells, statement banners, leftover ad
    containers, promoted items. Optional Shorts hiding (config flag, default off).
@@ -76,16 +83,22 @@ Source is split into small modules, bundled by esbuild into one IIFE userscript.
    (`setPlaybackQualityRange`), best effort.
 8. **`sponsorblock.js` — auto-skip sponsor segments.**
    Fetches `https://sponsor.ajay.app/api/skipSegments?videoID=…` (categories: sponsor,
-   selfpromo, interaction) via `GM.xmlHttpRequest`; seeks past segments on `timeupdate`.
-   Failure = silent no-op.
+   selfpromo, interaction) via plain `fetch` (GM APIs are unavailable with
+   `@inject-into page`; m.youtube.com CSP has no `connect-src`, API sends CORS headers);
+   seeks past segments on `timeupdate`. Failure = silent no-op.
 9. **`config.js`** — flags at top of the built script: `hideShorts`, `sponsorBlock`,
    `maxQuality`, `autoPip`, `miniPlayer`. Editable in the Userscripts app on the phone.
 10. **`main.js`** — wires modules; re-runs per-video modules on YouTube SPA navigation
    (`yt-navigate-finish` / `state-navigateend` events + URL change fallback).
 
 Userscript header: `@match *://m.youtube.com/*`, `@run-at document-start`,
-`@inject-into page`, `@grant GM.xmlHttpRequest`, `@updateURL`/`@downloadURL` pointing to
-the raw file on GitHub.
+`@inject-into page`, `@grant none`, `@version` (bumped every build),
+`@updateURL` → raw `dist/clean-tube.meta.js`, `@downloadURL` → raw
+`dist/clean-tube.user.js`. Runs in subframes too (needed for frame mode).
+
+m.youtube.com enforces Trusted Types (`require-trusted-types-for 'script'`): the script
+never uses `innerHTML`; all DOM is built with `createElement`/`textContent`, CSS via a
+`<style>` element's `textContent`.
 
 ## Data flow
 
@@ -104,7 +117,10 @@ never block playback. Prune hooks always return the original object if pruning t
 
 - Repo: pushed to a **public** GitHub repo
   (`csavvas1/clean-tube`) so Userscripts can auto-update from the raw URL without a token.
-- Built file committed at `dist/clean-tube.user.js`.
+- Built files committed at `dist/clean-tube.user.js` + `dist/clean-tube.meta.js`.
+- Early smoke test: before full build-out, a minimal script confirms on the real iPhone
+  that page-context injection works under Trusted Types and hooks install before
+  YouTube's scripts (shows a small badge with the result).
 - iPhone setup (one-time): install Userscripts → enable it in Safari → open the raw
   `.user.js` link in Safari → Install. Settings → Apps → Safari → enable extension for
   youtube.com ("Allow"). Settings → General → Picture in Picture → Start Automatically
