@@ -1,0 +1,127 @@
+# Clean Tube — Design
+
+Date: 2026-11-25
+Status: Draft, awaiting user review
+
+## Goal
+
+Ad-free YouTube on the user's iPhone, free forever (no subscription, no paid Apple
+developer account, no Mac, no home server), as close to the YouTube app experience as
+Safari allows.
+
+## Constraints
+
+- No always-on home hardware → no server-side video proxy.
+- Vercel/data-centre extraction rejected: YouTube bot-blocks data-centre IPs and stream
+  URLs are IP-bound, so all video bytes would need proxying (free bandwidth exhausted).
+- Embedded-player PWA rejected: embedded player still serves ads.
+- Built and tested on the user's Windows work PC; nothing server-like runs on it.
+
+## Approach
+
+A single userscript (`clean-tube.user.js`) run by the free, open-source **Userscripts**
+Safari extension (App Store, by quoid) on `m.youtube.com`. The script removes ad data
+before YouTube's player sees it (instead of hiding ads after load, which is what makes
+Brave stall on the thumbnail), and adds app-like behaviour.
+
+## User pain points addressed
+
+| Pain (Brave today) | Fix |
+|---|---|
+| Video stuck on thumbnail, needs reload | Ad data pruned at source → player never waits on blocked ad requests |
+| Stops when phone locks | Page-visibility override + Media Session controls |
+| Looks like a website | Banner/upsell/ad-slot removal, Home Screen shortcut, auto-PiP |
+| Clunky controls | Max quality, PiP button, SponsorBlock auto-skip |
+
+## Components
+
+Source is split into small modules, bundled by esbuild into one IIFE userscript.
+
+1. **`prune.js` — ad-data removal (core).**
+   - Pure function `pruneAds(obj)` deletes ad keys anywhere in a YouTube JSON object:
+     `adPlacements`, `adSlots`, `playerAds`, `adBreakHeartbeatParams`, and feed/watch-next
+     items whose renderer is an ad (`adSlotRenderer`, `promotedSparklesWebRenderer`,
+     `promotedVideoRenderer`, `compactPromotedVideoRenderer`).
+   - Hooks (page context, `document-start`): `JSON.parse`, `Response.prototype.json`,
+     and a setter trap on `window.ytInitialPlayerResponse` / `ytInitialData`. Every
+     parsed object passes through `pruneAds` only if it contains a target key (cheap check).
+2. **`adskip.js` — fallback for ads that still slip through** (e.g. server-stitched ads).
+   Watches the player for the `ad-showing` class; when present: mute, jump to the ad's
+   end, click any skip button, then restore volume.
+3. **`background.js` — keep playing when locked/backgrounded.**
+   Forces `document.hidden=false` and `visibilityState='visible'`; swallows
+   `visibilitychange`/`webkitvisibilitychange`/`blur` at capture phase so YouTube never
+   pauses itself. Sets `navigator.mediaSession` metadata (title, channel, thumbnail) and
+   play/pause/seek handlers for lock-screen controls.
+4. **`pip.js` — picture-in-picture like the app.**
+   Sets `autopictureinpicture` on the `<video>` and removes `disablepictureinpicture`, so
+   swiping home shrinks the video to a floating window. Adds a PiP button to the player
+   (uses `webkitSetPresentationMode('picture-in-picture')`, fallback
+   `requestPictureInPicture()`). Re-applies on every SPA navigation (new video element).
+5. **`ui.css` + `ui.js` — app-like screen.**
+   Hides: "Open app" / Premium mealbar upsells, statement banners, leftover ad
+   containers, promoted items. Optional Shorts hiding (config flag, default off).
+6. **`quality.js` — highest available quality** on each video via the player API
+   (`setPlaybackQualityRange`), best effort.
+7. **`sponsorblock.js` — auto-skip sponsor segments.**
+   Fetches `https://sponsor.ajay.app/api/skipSegments?videoID=…` (categories: sponsor,
+   selfpromo, interaction) via `GM.xmlHttpRequest`; seeks past segments on `timeupdate`.
+   Failure = silent no-op.
+8. **`config.js`** — flags at top of the built script: `hideShorts`, `sponsorBlock`,
+   `maxQuality`, `autoPip`. Editable in the Userscripts app on the phone.
+9. **`main.js`** — wires modules; re-runs per-video modules on YouTube SPA navigation
+   (`yt-navigate-finish` / `state-navigateend` events + URL change fallback).
+
+Userscript header: `@match *://m.youtube.com/*`, `@run-at document-start`,
+`@inject-into page`, `@grant GM.xmlHttpRequest`, `@updateURL`/`@downloadURL` pointing to
+the raw file on GitHub.
+
+## Data flow
+
+Safari loads m.youtube.com → script installs hooks before YouTube's code runs →
+YouTube fetches player/next JSON → hooks prune ad keys → player starts content
+immediately → per-video modules (PiP, quality, SponsorBlock, Media Session) attach to the
+new `<video>` → on navigation, repeat.
+
+## Error handling
+
+Every module is wrapped in try/catch and fails independently; a broken module must
+never block playback. Prune hooks always return the original object if pruning throws.
+`?cleantube=off` URL param disables the script for quick A/B debugging.
+
+## Distribution & install
+
+- Repo: pushed to a **public** GitHub repo
+  (`csavvas1/clean-tube`) so Userscripts can auto-update from the raw URL without a token.
+- Built file committed at `dist/clean-tube.user.js`.
+- iPhone setup (one-time): install Userscripts → enable it in Safari → open the raw
+  `.user.js` link in Safari → Install. Settings → Apps → Safari → enable extension for
+  youtube.com ("Allow"). Settings → General → Picture in Picture → Start Automatically
+  on. Add m.youtube.com to Home Screen with "Open as Web App" **off** (extensions don't run
+  in standalone web apps).
+
+## Testing
+
+- **Unit (node:test):** `pruneAds` against saved fixture JSON (player response with
+  `adPlacements`/`playerAds`, watch-next with promoted items) — ad keys gone, content
+  keys untouched; no-op on clean objects; never throws on odd input.
+- **Browser (Playwright, iPhone 15 device profile, WebKit; fallback system Chrome if
+  WebKit download is blocked by corporate TLS):** load a known monetized video on
+  m.youtube.com with the built script injected; assert (a) no `adPlacements` reach the
+  player, (b) `video.currentTime` advances within 10 s without reload, (c) dispatching a
+  hidden-visibility event does not pause playback, (d) PiP attributes present, (e) upsell
+  banners hidden.
+- **Real device:** user confirms on iPhone — first-tap playback, lock-screen play,
+  auto-PiP on swipe home, no ads across ~5 videos.
+
+## Known limits
+
+- Runs inside Safari: a slim Safari bar remains (minimises on scroll).
+- YouTube changes can break pieces; fix = edit script, push, phone auto-updates.
+- Server-stitched ads (if YouTube rolls them out to the user) can only be fast-skipped,
+  not removed.
+
+## Out of scope
+
+TV (SmartTube already recommended), Android, desktop YouTube, downloads, standalone
+native app.
