@@ -1,7 +1,7 @@
 # Clean Tube — Design
 
 Date: 2026-11-25
-Status: Draft, awaiting user review
+Status: Approved 2026-11-25
 
 ## Goal
 
@@ -31,7 +31,7 @@ Brave stall on the thumbnail), and adds app-like behaviour.
 | Video stuck on thumbnail, needs reload | Ad data pruned at source → player never waits on blocked ad requests |
 | Stops when phone locks | Page-visibility override + Media Session controls |
 | Looks like a website | Banner/upsell/ad-slot removal, Home Screen shortcut, auto-PiP |
-| Clunky controls | Max quality, PiP button, SponsorBlock auto-skip |
+| Clunky controls | Max quality, PiP button, swipe-down mini player, SponsorBlock auto-skip |
 
 ## Components
 
@@ -58,18 +58,29 @@ Source is split into small modules, bundled by esbuild into one IIFE userscript.
    swiping home shrinks the video to a floating window. Adds a PiP button to the player
    (uses `webkitSetPresentationMode('picture-in-picture')`, fallback
    `requestPictureInPicture()`). Re-applies on every SPA navigation (new video element).
-5. **`ui.css` + `ui.js` — app-like screen.**
+5. **`miniplayer.js` — swipe-down mini player like the app.**
+   Vertical swipe-down gesture on the player (threshold ~80 px, ignores horizontal
+   scrubbing) collapses the player into a fixed bar docked above the bottom nav
+   (thumbnail-size video + title + play/pause + close). The page underneath navigates
+   normally (home, search, channels) while the same `<video>` keeps playing. Tap bar →
+   navigate back to the watch URL, expanded. Swipe bar sideways or tap ✕ → stop + close.
+   Implementation: keep the player node alive by moving it into the dock container
+   instead of letting YouTube's SPA tear it down; if YouTube destroys it anyway, the dock
+   re-creates playback from the saved video ID + timestamp. Highest-risk module — must
+   pass browser test (playback continues across 3 navigations) or ships disabled, with
+   PiP as the fallback.
+6. **`ui.css` + `ui.js` — app-like screen.**
    Hides: "Open app" / Premium mealbar upsells, statement banners, leftover ad
    containers, promoted items. Optional Shorts hiding (config flag, default off).
-6. **`quality.js` — highest available quality** on each video via the player API
+7. **`quality.js` — highest available quality** on each video via the player API
    (`setPlaybackQualityRange`), best effort.
-7. **`sponsorblock.js` — auto-skip sponsor segments.**
+8. **`sponsorblock.js` — auto-skip sponsor segments.**
    Fetches `https://sponsor.ajay.app/api/skipSegments?videoID=…` (categories: sponsor,
    selfpromo, interaction) via `GM.xmlHttpRequest`; seeks past segments on `timeupdate`.
    Failure = silent no-op.
-8. **`config.js`** — flags at top of the built script: `hideShorts`, `sponsorBlock`,
-   `maxQuality`, `autoPip`. Editable in the Userscripts app on the phone.
-9. **`main.js`** — wires modules; re-runs per-video modules on YouTube SPA navigation
+9. **`config.js`** — flags at top of the built script: `hideShorts`, `sponsorBlock`,
+   `maxQuality`, `autoPip`, `miniPlayer`. Editable in the Userscripts app on the phone.
+10. **`main.js`** — wires modules; re-runs per-video modules on YouTube SPA navigation
    (`yt-navigate-finish` / `state-navigateend` events + URL change fallback).
 
 Userscript header: `@match *://m.youtube.com/*`, `@run-at document-start`,
@@ -110,7 +121,8 @@ never block playback. Prune hooks always return the original object if pruning t
   m.youtube.com with the built script injected; assert (a) no `adPlacements` reach the
   player, (b) `video.currentTime` advances within 10 s without reload, (c) dispatching a
   hidden-visibility event does not pause playback, (d) PiP attributes present, (e) upsell
-  banners hidden.
+  banners hidden, (f) swipe-down docks the mini player and playback continues across 3
+  SPA navigations.
 - **Real device:** user confirms on iPhone — first-tap playback, lock-screen play,
   auto-PiP on swipe home, no ads across ~5 videos.
 
