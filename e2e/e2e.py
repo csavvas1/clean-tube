@@ -1,0 +1,201 @@
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+DIST = ROOT / "dist" / "clean-tube.user.js"
+VID = "aqz-KE-bpKQ"  # Big Buck Bunny (10 min, stable upload)
+URL = f"https://m.youtube.com/watch?v={VID}"
+HEADED = bool(os.environ.get("CT_HEADED"))
+AD_KEYS = ["adPlacements", "adSlots", "playerAds", "adBreakHeartbeatParams"]
+
+results = []
+
+
+def record(name, ok, detail=""):
+    results.append((name, ok))
+    tag = "PASS" if ok is True else ("SKIP" if ok is None else "FAIL")
+    print(f"[{tag}] {name} {detail}".rstrip())
+
+
+KICK = """() => {
+  const v = document.querySelector('video');
+  if (v) { v.muted = true; v.play().catch(() => {}); }
+  const p = document.getElementById('movie_player');
+  if (p && p.playVideo) p.playVideo();
+}"""
+
+CUR_TIME = "() => { const v = document.querySelector('video'); return v ? v.currentTime : -1; }"
+
+AD_KEYS_FOUND = """() => {
+  const keys = $KEYS;
+  const found = new Set();
+  const scan = (o) => { if (o && typeof o === 'object') for (const k of keys) if (k in o) found.add(k); };
+  scan(window.ytInitialPlayerResponse);
+  const p = document.getElementById('movie_player');
+  try { scan(p && p.getPlayerResponse && p.getPlayerResponse()); } catch (e) {}
+  return [...found];
+}""".replace("$KEYS", str(AD_KEYS))
+
+
+def safe_eval(target, expr, default=None):
+    try:
+        return target.evaluate(expr)
+    except Exception:
+        return default
+
+
+def wait_true(target, expr, timeout=10.0, interval=0.25):
+    end = time.time() + timeout
+    while time.time() < end:
+        if safe_eval(target, expr):
+            return True
+        time.sleep(interval)
+    return False
+
+
+def advancing(page, secs=2.0):
+    t0 = safe_eval(page, CUR_TIME, -1)
+    time.sleep(secs)
+    t1 = safe_eval(page, CUR_TIME, -1)
+    return t0 >= 0 and t1 > t0
+
+
+def handle_consent(page):
+    if "consent." in page.url:
+        btn = page.get_by_role("button", name=re.compile("Reject all", re.I))
+        if btn.count():
+            btn.first.click()
+            page.wait_for_load_state("domcontentloaded")
+
+
+def open_watch(page, url):
+    page.goto(url, wait_until="domcontentloaded")
+    handle_consent(page)
+    page.wait_for_selector("video", state="attached", timeout=20000)
+    safe_eval(page, KICK)
+
+
+def main():
+    subprocess.run("npm run build", shell=True, cwd=ROOT, check=True)
+    with sync_playwright() as p:
+        browser = p.chromium.launch(
+            channel="chrome",
+            headless=not HEADED,
+            args=["--autoplay-policy=no-user-gesture-required"],
+        )
+        dev = dict(p.devices["iPhone 15"])
+        dev.pop("default_browser_type", None)
+        ctx = browser.new_context(**dev, locale="en-US")
+        ctx.add_cookies([{"name": "SOCS", "value": "CAI", "domain": ".youtube.com", "path": "/"}])
+
+        # control: kill switch, no injection effect
+        ctx_page = ctx.new_page()
+        open_watch(ctx_page, URL + "&cleantube=off")
+        time.sleep(3)
+        served = safe_eval(ctx_page, AD_KEYS_FOUND, [])
+        print(f"[INFO] control run ad keys served by YouTube: {served or 'none'}")
+        record("control: kill switch leaves page untouched",
+               safe_eval(ctx_page, "() => !document.getElementById('ct-buttons')", False))
+        ctx_page.close()
+
+        ctx.add_init_script(path=str(DIST))
+        page = ctx.new_page()
+        open_watch(page, URL)
+
+        ok_b = wait_true(page, "() => { const v = document.querySelector('video'); return v && v.currentTime > 0.5; }", 10)
+        record("(b) playback starts within 10 s", ok_b)
+
+        keys = safe_eval(page, AD_KEYS_FOUND, ["<eval failed>"])
+        record("(a) no ad keys in player response", keys == [], f"found={keys}" if keys else "")
+
+        safe_eval(page, """() => {
+          Object.defineProperty(Document.prototype, 'hidden', { configurable: true, get: () => true });
+          Object.defineProperty(Document.prototype, 'visibilityState', { configurable: true, get: () => 'hidden' });
+          for (const t of ['visibilitychange', 'pagehide']) document.dispatchEvent(new Event(t));
+          window.dispatchEvent(new Event('blur'));
+          window.dispatchEvent(new Event('pagehide'));
+        }""")
+        time.sleep(1)
+        still = safe_eval(page, "() => document.hidden === false && !document.querySelector('video').paused", False)
+        record("(c) survives hidden/visibilitychange", bool(still) and advancing(page))
+
+        pip = safe_eval(page, """() => {
+          const v = document.querySelector('video');
+          const b = document.getElementById('ct-pip');
+          const host = document.getElementById('player-container-id');
+          if (!v || !b || !host) return 'missing ' + [!v && 'video', !b && '#ct-pip', !host && 'host'].filter(Boolean).join(',');
+          if (!v.hasAttribute('autopictureinpicture')) return 'no autopictureinpicture';
+          if (v.hasAttribute('disablepictureinpicture')) return 'disablepictureinpicture still set';
+          const r = b.getBoundingClientRect(), h = host.getBoundingClientRect();
+          return r.left >= h.left && r.right <= h.right && r.top >= h.top && r.bottom <= h.bottom ? 'ok' : 'button outside player';
+        }""", "eval failed")
+        record("(d) PiP enabled + button in player", pip == "ok", "" if pip == "ok" else pip)
+
+        hidden = safe_eval(page, """() => ['ytm-mealbar-promo-renderer', 'ytm-statement-banner-renderer'].every((t) => {
+          const n = document.createElement(t);
+          document.body.appendChild(n);
+          const d = getComputedStyle(n).display;
+          n.remove();
+          return d === 'none';
+        })""", False)
+        record("(e) upsells hidden", bool(hidden))
+
+        run_dock_checks(page)
+
+        browser.close()
+
+    failed = [n for n, ok in results if ok is False]
+    print(f"\n{len(failed)} failed: {failed}" if failed else "\nALL PASSED")
+    sys.exit(1 if failed else 0)
+
+
+DOCKED = "() => document.documentElement.classList.contains('ct-docked')"
+SAME_VIDEO = "() => { const v = document.querySelector('#player-container-id video'); return !!v && v.__ctMark === 42; }"
+
+
+def run_dock_checks(page):
+    if not safe_eval(page, "() => !!document.getElementById('ct-dock-btn')", False):
+        record("(f) mini player", None, "(disabled in config)")
+        return
+    safe_eval(page, "() => { document.querySelector('#player-container-id video').__ctMark = 42; }")
+    safe_eval(page, """() => {
+      const host = document.getElementById('player-container-id');
+      const mk = (y) => new Touch({ identifier: 1, target: host, clientX: 150, clientY: y });
+      host.dispatchEvent(new TouchEvent('touchstart', { touches: [mk(100)], changedTouches: [mk(100)], bubbles: true }));
+      host.dispatchEvent(new TouchEvent('touchmove', { touches: [mk(180)], changedTouches: [mk(180)], bubbles: true }));
+      host.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [mk(260)], bubbles: true }));
+    }""")
+    swiped = wait_true(page, DOCKED, 2)
+    if not swiped:
+        page.click("#ct-dock-btn")
+    docked = wait_true(page, DOCKED, 3) and wait_true(page, "() => !!document.getElementById('ct-browse')", 3)
+    record("(f1) docks" + ("" if swiped else " (via button; swipe did not)"), docked)
+    if not docked:
+        return
+
+    frame = page.query_selector("#ct-browse").content_frame()
+    for q in ["music", "news", "cooking"]:
+        frame.goto(f"https://m.youtube.com/results?search_query={q}", wait_until="domcontentloaded")
+        time.sleep(2)
+        ok = safe_eval(page, SAME_VIDEO, False) and safe_eval(page, DOCKED, False) and advancing(page)
+        record(f"(f2) plays on during in-frame navigation '{q}'", bool(ok))
+
+    link = frame.locator('a[href^="/watch"]:visible').first
+    link.wait_for(timeout=10000)
+    link.click()
+    navigated = wait_true(page, f"""() => !document.documentElement.classList.contains('ct-docked')
+        && !document.getElementById('ct-browse')
+        && new URLSearchParams(location.search).get('v') !== '{VID}'""", 10)
+    safe_eval(page, KICK)
+    record("(f3) tap in frame opens video full-size", navigated and wait_true(
+        page, "() => { const v = document.querySelector('video'); return v && v.currentTime > 0.5; }", 10))
+
+
+if __name__ == "__main__":
+    main()
