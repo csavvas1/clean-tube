@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean Tube
 // @namespace    https://github.com/csavvas1/clean-tube
-// @version      1.3.0
+// @version      1.3.1
 // @description  Ad-free, app-like m.youtube.com for iPhone Safari
 // @match        *://m.youtube.com/*
 // @run-at       document-start
@@ -341,9 +341,70 @@ var CT_CONFIG = {
     }, 300);
   }
 
+  // src/debug.js
+  var KEY = "ct-debug";
+  var MAX = 16;
+  var on = null;
+  var box = null;
+  var lines = [];
+  function parseDebugFlag(search, stored) {
+    const q = new URLSearchParams(search).get("ctdebug");
+    if (q === "1") return { on: true, store: "set" };
+    if (q === "0") return { on: false, store: "clear" };
+    return { on: stored === "1", store: null };
+  }
+  function debugEnabled() {
+    if (on !== null) return on;
+    try {
+      const r = parseDebugFlag(location.search, localStorage.getItem(KEY));
+      if (r.store === "set") localStorage.setItem(KEY, "1");
+      else if (r.store === "clear") localStorage.removeItem(KEY);
+      on = r.on;
+    } catch {
+      on = false;
+    }
+    return on;
+  }
+  function describe(n) {
+    if (!n || !n.tagName) return String(n);
+    const id = n.id ? `#${n.id}` : "";
+    const cls = typeof n.className === "string" && n.className ? `.${n.className.trim().split(/\s+/)[0]}` : "";
+    return `${n.tagName.toLowerCase()}${id}${cls}`;
+  }
+  function render() {
+    if (!box) {
+      if (!document.body) return;
+      box = document.createElement("div");
+      box.id = "ct-debug";
+      box.style.cssText = "position:fixed;left:0;right:0;bottom:100px;z-index:2147483647;pointer-events:none;background:rgba(0,0,0,.75);color:#0f0;font:10px/1.25 ui-monospace,Menlo,monospace;white-space:pre-wrap;padding:4px;max-height:40vh;overflow:hidden;";
+      document.body.appendChild(box);
+    }
+    box.textContent = lines.join("\n");
+  }
+  function dbg(...parts) {
+    if (!debugEnabled()) return;
+    const t = /* @__PURE__ */ new Date();
+    const ts = `${t.getSeconds().toString().padStart(2, "0")}.${t.getMilliseconds().toString().padStart(3, "0")}`;
+    lines.push(`${ts} ${parts.join(" ")}`);
+    if (lines.length > MAX) lines.shift();
+    try {
+      render();
+    } catch {
+    }
+  }
+  function installTouchProbe(doc) {
+    if (!debugEnabled()) return;
+    doc.addEventListener("touchstart", (e) => {
+      const host = doc.getElementById("player-container-id");
+      const t = e.target;
+      dbg("doc-start", describe(t), host ? host.contains(t) ? "IN-player" : "OUT-player" : "NO-host", `n=${e.touches.length}`);
+    }, { passive: true, capture: true });
+    doc.addEventListener("touchcancel", () => dbg("doc-CANCEL"), { passive: true, capture: true });
+  }
+
   // src/pip.js
-  function enablePip(video, auto) {
-    if (!video) return;
+  var guarded = /* @__PURE__ */ new WeakSet();
+  function apply(video, auto) {
     video.removeAttribute("disablepictureinpicture");
     video.disablePictureInPicture = false;
     if (auto) {
@@ -351,6 +412,58 @@ var CT_CONFIG = {
       video.autoPictureInPicture = true;
     }
     video.setAttribute("playsinline", "");
+  }
+  function pipState(v) {
+    return `pmode=${v.webkitPresentationMode} disable=${v.hasAttribute("disablepictureinpicture")} auto=${v.hasAttribute("autopictureinpicture")}`;
+  }
+  function logPresentation(video) {
+    if (!debugEnabled()) return;
+    for (const t of ["webkitpresentationmodechanged", "webkitbeginfullscreen", "webkitendfullscreen", "enterpictureinpicture", "leavepictureinpicture", "pause"]) {
+      video.addEventListener(t, () => dbg(t, pipState(video)));
+    }
+    for (const t of ["fullscreenchange", "webkitfullscreenchange"]) {
+      document.addEventListener(t, () => dbg(t, describe(document.fullscreenElement || document.webkitFullscreenElement)));
+    }
+  }
+  function enablePip(video, auto) {
+    if (!video) return;
+    apply(video, auto);
+    if (guarded.has(video)) return;
+    guarded.add(video);
+    logPresentation(video);
+    if (typeof MutationObserver === "undefined") return;
+    new MutationObserver(() => {
+      if (video.hasAttribute("disablepictureinpicture") || auto && !video.hasAttribute("autopictureinpicture")) {
+        dbg("pip-reapply");
+        apply(video, auto);
+      }
+    }).observe(video, { attributes: true, attributeFilter: ["disablepictureinpicture", "autopictureinpicture"] });
+  }
+  function nativeFullscreenTarget(node) {
+    if (!node) return null;
+    const v = node.tagName === "VIDEO" ? node : node.querySelector ? node.querySelector("video") : null;
+    return v && typeof v.webkitSetPresentationMode === "function" && typeof v.webkitEnterFullscreen === "function" ? v : null;
+  }
+  function preferNativeFullscreen(win) {
+    const proto = win.Element && win.Element.prototype;
+    if (!proto) return;
+    for (const name of ["requestFullscreen", "webkitRequestFullscreen", "webkitRequestFullScreen"]) {
+      const orig = proto[name];
+      if (typeof orig !== "function") continue;
+      proto[name] = function(...args) {
+        const v = nativeFullscreenTarget(this);
+        if (v) {
+          dbg("fs-native", name, describe(this));
+          try {
+            v.webkitEnterFullscreen();
+            return Promise.resolve();
+          } catch (e) {
+            dbg("fs-native-failed", String(e && e.message));
+          }
+        }
+        return orig.apply(this, args);
+      };
+    }
   }
 
   // src/quality.js
@@ -564,12 +677,12 @@ ytm-compact-video-renderer:has(a[href^="/shorts"]) { display: none !important; }
     const s = round(1 + (to.width / at.width - 1) * p);
     return `translate3d(${x}px, ${y}px, 0) scale(${s})`;
   }
-  function fitRect(box, media) {
-    if (!media.width || !media.height) return { left: 0, top: 0, width: box.width, height: box.height };
-    const s = Math.min(box.width / media.width, box.height / media.height);
+  function fitRect(box2, media) {
+    if (!media.width || !media.height) return { left: 0, top: 0, width: box2.width, height: box2.height };
+    const s = Math.min(box2.width / media.width, box2.height / media.height);
     const width = round(media.width * s);
     const height = round(media.height * s);
-    return { left: round((box.width - width) / 2), top: round((box.height - height) / 2), width, height };
+    return { left: round((box2.width - width) / 2), top: round((box2.height - height) / 2), width, height };
   }
   function needsRefit(actualWidth, expectedWidth) {
     return expectedWidth > 0 && actualWidth < 0.9 * expectedWidth;
@@ -586,13 +699,15 @@ ytm-compact-video-renderer:has(a[href^="/shorts"]) { display: none !important; }
     let prev = null;
     const cancel = () => {
       const h = active;
+      dbg("g-cancel", `active=${!!h}`);
       start = null;
       active = null;
       if (h) h.drag.end(0, 0);
     };
     target.addEventListener("touchstart", (e) => {
       active = null;
-      start = e.touches && e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), axis: null } : null;
+      start = e.touches && e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), axis: null, moves: 0, blocked: 0 } : null;
+      dbg("g-start", `n=${e.touches ? e.touches.length : 0}`);
       last = prev = start && { y: start.y, t: start.t };
     }, { passive: true, capture: true });
     target.addEventListener("touchmove", (e) => {
@@ -605,19 +720,27 @@ ytm-compact-video-renderer:has(a[href^="/shorts"]) { display: none !important; }
       const dy = e.touches[0].clientY - start.y;
       prev = last;
       last = { y: e.touches[0].clientY, t: Date.now() };
+      start.moves += 1;
       if (!start.axis && Math.max(Math.abs(dx), Math.abs(dy)) >= SLOP) {
         start.axis = Math.abs(dy) >= Math.abs(dx) ? "y" : "x";
         const h = handlers.get(target) || {};
         const dir = start.axis === "y" && h.drag ? h.drag.dir() : null;
         const sign = dir === "down" ? 1 : dir === "up" ? -1 : 0;
         if (sign && sign * dy > 0 && h.drag.start(dir) !== false) active = { drag: h.drag, sign };
+        dbg("g-axis", start.axis, `dir=${dir}`, `dx=${Math.round(dx)} dy=${Math.round(dy)}`, `drag=${!!active}`, `cancelable=${e.cancelable}`);
       }
       if (active) {
-        if (e.cancelable) e.preventDefault();
+        if (e.cancelable) {
+          e.preventDefault();
+          start.blocked += 1;
+        }
         active.drag.move(Math.max(0, active.sign * dy));
         return;
       }
-      if (dy > 0 && dy >= Math.abs(dx) && e.cancelable) e.preventDefault();
+      if (dy > 0 && dy >= Math.abs(dx) && e.cancelable) {
+        e.preventDefault();
+        start.blocked += 1;
+      }
     }, { passive: false, capture: true });
     target.addEventListener("touchcancel", cancel, { passive: true, capture: true });
     const doc = target.ownerDocument;
@@ -632,6 +755,7 @@ ytm-compact-video-renderer:has(a[href^="/shorts"]) { display: none !important; }
       start = null;
       active = null;
       const end = e.changedTouches && e.changedTouches[0];
+      dbg("g-end", `drag=${!!a}`, s ? `moves=${s.moves} blocked=${s.blocked}` : "no-start", end && s ? `dy=${Math.round(end.clientY - s.y)}` : "");
       if (!s || !end || e.touches && e.touches.length > 0) {
         if (a) a.drag.end(0, 0);
         return;
@@ -771,7 +895,11 @@ html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity 
   function dock() {
     if (isDocked()) return;
     const host = document.getElementById("player-container-id");
-    if (!host || !currentVideoId() || !findVideo()) return;
+    if (!host || !currentVideoId() || !findVideo()) {
+      dbg("dock-refused", `host=${!!host} id=${currentVideoId()} video=${!!findVideo()}`);
+      return;
+    }
+    dbg("DOCKED");
     ensureTapLayer(host);
     if (!dockBar) dockBar = buildBar();
     document.body.appendChild(dockBar);
@@ -783,13 +911,14 @@ html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity 
   function fitVideo() {
     if (isDocked()) return;
     const v = findVideo();
-    const box = document.getElementById("movie_player");
-    if (!v || !box || !box.offsetWidth) return;
-    const want = fitRect({ width: box.offsetWidth, height: box.offsetHeight }, { width: v.videoWidth, height: v.videoHeight });
+    const box2 = document.getElementById("movie_player");
+    if (!v || !box2 || !box2.offsetWidth) return;
+    const want = fitRect({ width: box2.offsetWidth, height: box2.offsetHeight }, { width: v.videoWidth, height: v.videoHeight });
     if (!needsRefit(v.offsetWidth, want.width)) return;
     for (const k of ["width", "height", "left", "top"]) v.style.setProperty(k, `${want[k]}px`);
   }
   function undock() {
+    dbg("undock", `was=${isDocked()}`);
     const bar = document.getElementById("ct-dockbar");
     if (bar) bar.remove();
     document.documentElement.classList.remove("ct-docked");
@@ -824,8 +953,10 @@ html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity 
   }
   function beginGesture(mode) {
     const host = hostEl();
-    if (gest || !host || !currentVideoId() || !findVideo()) return false;
-    if (mode === "dock" ? isDocked() : !isDocked()) return false;
+    if (gest || !host || !currentVideoId() || !findVideo() || (mode === "dock" ? isDocked() : !isDocked())) {
+      dbg("begin-refused", mode, `gest=${!!gest} host=${!!host} id=${currentVideoId()} video=${!!findVideo()} docked=${isDocked()}`);
+      return false;
+    }
     host.style.removeProperty("transform");
     host.style.removeProperty("transition");
     let from;
@@ -843,6 +974,7 @@ html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity 
       from = rectOf(host);
       to = fullRect || { left: 0, top: 0, width: window.innerWidth };
     }
+    dbg("begin", mode, `from.top=${Math.round(from.top)} to.top=${Math.round(to.top)} w=${Math.round(from.width)}`);
     gest = { host, mode, from, to, span: Math.max(1, Math.abs(to.top - from.top)), p: 0, next: 0, raf: 0 };
     document.documentElement.classList.add("ct-dragging");
     paint(gest, 0);
@@ -882,6 +1014,7 @@ html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity 
     }, ANIM_MS + 20);
   }
   function endGesture(d, v) {
+    if (gest) dbg("end", `d=${Math.round(d)} span=${Math.round(gest.span)} v=${v.toFixed(2)} complete=${shouldComplete(Math.min(1, d / gest.span), v)}`);
     if (gest) settle(gest, shouldComplete(Math.min(1, d / gest.span), v));
   }
   function animateUndock() {
@@ -964,7 +1097,11 @@ html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity 
     if (!video || currentVideoId() !== id) return;
     safe("pip", () => enablePip(video, config.autoPip));
     if (config.miniPlayer) {
-      safe("swipe", () => attachDockGestures(document.getElementById("player-container-id")));
+      safe("swipe", () => {
+        const host = document.getElementById("player-container-id");
+        dbg("attach", host ? describe(host) : "NO-HOST", `video-in-host=${!!(host && host.contains(video))}`);
+        attachDockGestures(host);
+      });
     }
     if (config.sponsorBlock) {
       safe("sponsorblock", () => attachSponsorBlock(video, id).catch(() => {
@@ -1001,6 +1138,9 @@ html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity 
       if (ours) safe("frame", () => startFrameMode(window));
       return;
     }
+    dbg(`clean-tube ${true ? "1.3.1" : "?"}`, `${innerWidth}x${innerHeight}`);
+    onReady(() => safe("touchprobe", () => installTouchProbe(document)));
+    if (config.autoPip) safe("fullscreen", () => preferNativeFullscreen(window));
     safe("visibility", () => installVisibilityOverride(window));
     safe("adskip", () => startAdSkip());
     if (config.miniPlayer) onReady(() => safe("miniplayer", () => initMiniPlayer()));

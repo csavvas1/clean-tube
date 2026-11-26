@@ -11,6 +11,7 @@ const result = await build({
   target: 'safari15',
   write: false,
   legalComments: 'none',
+  define: { CT_VERSION: JSON.stringify(version) },
 });
 
 mkdirSync('dist', { recursive: true });

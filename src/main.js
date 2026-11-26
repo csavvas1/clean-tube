@@ -3,11 +3,12 @@ import { safe, onReady, findVideo, player, currentVideoId, waitFor } from './uti
 import { installHooks } from './hooks.js';
 import { installVisibilityOverride, setupMediaSession } from './background.js';
 import { startAdSkip } from './adskip.js';
-import { enablePip } from './pip.js';
+import { enablePip, preferNativeFullscreen } from './pip.js';
 import { maxQuality } from './quality.js';
 import { attachSponsorBlock } from './sponsorblock.js';
 import { installUi, blockAppPrompts } from './ui.js';
 import { startFrameMode } from './frame.js';
+import { dbg, describe, installTouchProbe } from './debug.js';
 import { initMiniPlayer, undock, isDocked, prewarmBrowse, attachDockGestures } from './miniplayer.js';
 
 function inFrame() {
@@ -44,7 +45,11 @@ async function onWatchPage(config) {
 
   safe('pip', () => enablePip(video, config.autoPip));
   if (config.miniPlayer) {
-    safe('swipe', () => attachDockGestures(document.getElementById('player-container-id')));
+    safe('swipe', () => {
+      const host = document.getElementById('player-container-id');
+      dbg('attach', host ? describe(host) : 'NO-HOST', `video-in-host=${!!(host && host.contains(video))}`);
+      attachDockGestures(host);
+    });
   }
   if (config.sponsorBlock) {
     safe('sponsorblock', () => attachSponsorBlock(video, id).catch(() => {}));
@@ -81,6 +86,9 @@ function run() {
     return;
   }
 
+  dbg(`clean-tube ${typeof CT_VERSION !== 'undefined' ? CT_VERSION : '?'}`, `${innerWidth}x${innerHeight}`);
+  onReady(() => safe('touchprobe', () => installTouchProbe(document)));
+  if (config.autoPip) safe('fullscreen', () => preferNativeFullscreen(window));
   safe('visibility', () => installVisibilityOverride(window));
   safe('adskip', () => startAdSkip());
   if (config.miniPlayer) onReady(() => safe('miniplayer', () => initMiniPlayer()));

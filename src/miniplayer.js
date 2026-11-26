@@ -1,5 +1,6 @@
 import { el, addStyle, findVideo, player, currentVideoId } from './util.js';
 import { watchHrefFrom } from './frame.js';
+import { dbg } from './debug.js';
 import { attachSwipe, shouldComplete, rectTransform, fitRect, needsRefit } from './gesture.js';
 
 const BAR_H = '90px';
@@ -119,7 +120,11 @@ export function prewarmBrowse() {
 export function dock() {
   if (isDocked()) return;
   const host = document.getElementById('player-container-id');
-  if (!host || !currentVideoId() || !findVideo()) return;
+  if (!host || !currentVideoId() || !findVideo()) {
+    dbg('dock-refused', `host=${!!host} id=${currentVideoId()} video=${!!findVideo()}`);
+    return;
+  }
+  dbg('DOCKED');
   ensureTapLayer(host);
   // Reuse one bar so attachSwipe's listeners are registered only once per session.
   if (!dockBar) dockBar = buildBar();
@@ -142,6 +147,7 @@ function fitVideo() {
 }
 
 export function undock() {
+  dbg('undock', `was=${isDocked()}`);
   const bar = document.getElementById('ct-dockbar');
   if (bar) bar.remove();
   document.documentElement.classList.remove('ct-docked');
@@ -184,8 +190,10 @@ function paint(g, p) {
 // happens only once the animation lands exactly on the target rect, so the swap is invisible.
 function beginGesture(mode) {
   const host = hostEl();
-  if (gest || !host || !currentVideoId() || !findVideo()) return false;
-  if (mode === 'dock' ? isDocked() : !isDocked()) return false;
+  if (gest || !host || !currentVideoId() || !findVideo() || (mode === 'dock' ? isDocked() : !isDocked())) {
+    dbg('begin-refused', mode, `gest=${!!gest} host=${!!host} id=${currentVideoId()} video=${!!findVideo()} docked=${isDocked()}`);
+    return false;
+  }
   host.style.removeProperty('transform');
   host.style.removeProperty('transition');
   let from;
@@ -203,6 +211,7 @@ function beginGesture(mode) {
     from = rectOf(host);
     to = fullRect || { left: 0, top: 0, width: window.innerWidth };
   }
+  dbg('begin', mode, `from.top=${Math.round(from.top)} to.top=${Math.round(to.top)} w=${Math.round(from.width)}`);
   gest = { host, mode, from, to, span: Math.max(1, Math.abs(to.top - from.top)), p: 0, next: 0, raf: 0 };
   document.documentElement.classList.add('ct-dragging');
   paint(gest, 0);
@@ -240,6 +249,7 @@ function settle(g, complete) {
 }
 
 function endGesture(d, v) {
+  if (gest) dbg('end', `d=${Math.round(d)} span=${Math.round(gest.span)} v=${v.toFixed(2)} complete=${shouldComplete(Math.min(1, d / gest.span), v)}`);
   if (gest) settle(gest, shouldComplete(Math.min(1, d / gest.span), v));
 }
 

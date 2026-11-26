@@ -1,3 +1,5 @@
+import { dbg } from './debug.js';
+
 const MIN = 80;
 const RATIO = 1.5;
 const MAX_MS = 800;
@@ -60,6 +62,7 @@ export function attachSwipe(target, { onDown, onSide, drag } = {}) {
 
   const cancel = () => {
     const h = active;
+    dbg('g-cancel', `active=${!!h}`);
     start = null;
     active = null;
     if (h) h.drag.end(0, 0);
@@ -68,8 +71,9 @@ export function attachSwipe(target, { onDown, onSide, drag } = {}) {
   target.addEventListener('touchstart', (e) => {
     active = null;
     start = e.touches && e.touches.length === 1
-      ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), axis: null }
+      ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), axis: null, moves: 0, blocked: 0 }
       : null;
+    dbg('g-start', `n=${e.touches ? e.touches.length : 0}`);
     last = prev = start && { y: start.y, t: start.t };
   }, { passive: true, capture: true });
 
@@ -81,6 +85,7 @@ export function attachSwipe(target, { onDown, onSide, drag } = {}) {
     const dy = e.touches[0].clientY - start.y;
     prev = last;
     last = { y: e.touches[0].clientY, t: Date.now() };
+    start.moves += 1;
 
     if (!start.axis && Math.max(Math.abs(dx), Math.abs(dy)) >= SLOP) {
       start.axis = Math.abs(dy) >= Math.abs(dx) ? 'y' : 'x';
@@ -88,15 +93,16 @@ export function attachSwipe(target, { onDown, onSide, drag } = {}) {
       const dir = start.axis === 'y' && h.drag ? h.drag.dir() : null;
       const sign = dir === 'down' ? 1 : dir === 'up' ? -1 : 0;
       if (sign && sign * dy > 0 && h.drag.start(dir) !== false) active = { drag: h.drag, sign };
+      dbg('g-axis', start.axis, `dir=${dir}`, `dx=${Math.round(dx)} dy=${Math.round(dy)}`, `drag=${!!active}`, `cancelable=${e.cancelable}`);
     }
 
     if (active) {
-      if (e.cancelable) e.preventDefault();
+      if (e.cancelable) { e.preventDefault(); start.blocked += 1; }
       active.drag.move(Math.max(0, active.sign * dy));
       return;
     }
     // Safari commits to scrolling on the first move, so cancel from the first downward pixel.
-    if (dy > 0 && dy >= Math.abs(dx) && e.cancelable) e.preventDefault();
+    if (dy > 0 && dy >= Math.abs(dx) && e.cancelable) { e.preventDefault(); start.blocked += 1; }
   }, { passive: false, capture: true });
 
   target.addEventListener('touchcancel', cancel, { passive: true, capture: true });
@@ -115,6 +121,7 @@ export function attachSwipe(target, { onDown, onSide, drag } = {}) {
     start = null;
     active = null;
     const end = e.changedTouches && e.changedTouches[0];
+    dbg('g-end', `drag=${!!a}`, s ? `moves=${s.moves} blocked=${s.blocked}` : 'no-start', end && s ? `dy=${Math.round(end.clientY - s.y)}` : '');
     if (!s || !end || (e.touches && e.touches.length > 0)) {
       if (a) a.drag.end(0, 0);
       return;
