@@ -7,29 +7,30 @@ const SKIP_SELECTORS = [
   '.ytp-ad-skip-button-container button',
 ].join(',');
 
-const MAX_AD_SECONDS = 180;
+// Fast-forward instead of seeking: duration can't distinguish a standalone ad from a stitched program.
+const AD_RATE = 16;
 
 let timer = null;
 
 export function startAdSkip() {
   if (timer) return;
-  let wasMuted = null;
+  let saved = null;
   timer = setInterval(() => {
     const p = player();
     const v = findVideo();
     if (!p || !v) return;
     if (p.classList.contains('ad-showing')) {
-      if (wasMuted === null) wasMuted = v.muted;
+      if (saved === null) saved = { muted: v.muted, rate: v.playbackRate };
       v.muted = true;
-      // Stitched mid-rolls report the whole program's duration; only seek on standalone short ads.
-      if (isFinite(v.duration) && v.duration > 0 && v.duration <= MAX_AD_SECONDS && v.currentTime < v.duration - 0.2) {
-        v.currentTime = v.duration - 0.1;
+      if (v.playbackRate !== AD_RATE) {
+        try { v.playbackRate = AD_RATE; } catch (e) { /* rate unsupported */ }
       }
       const btn = p.querySelector(SKIP_SELECTORS);
       if (btn) btn.click();
-    } else if (wasMuted !== null) {
-      v.muted = wasMuted;
-      wasMuted = null;
+    } else if (saved !== null) {
+      v.muted = saved.muted;
+      v.playbackRate = saved.rate;
+      saved = null;
     }
   }, 300);
 }
