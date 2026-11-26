@@ -1722,7 +1722,7 @@ async function onWatchPage(config) {
     safe('sponsorblock', () => attachSponsorBlock(video, id).catch(() => {}));
   }
   if (config.maxQuality) {
-    safe('quality', () => { const r = maxQuality(); if (r && r.catch) r.catch(() => {}); });
+    safe('quality', () => { const r = maxQuality(id); if (r && r.catch) r.catch(() => {}); });
   }
 
   const ready = await waitFor(() => {
