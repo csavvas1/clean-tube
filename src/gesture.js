@@ -32,8 +32,17 @@ export function attachSwipe(target, { onDown, onSide } = {}) {
     if (!e.touches || e.touches.length !== 1) { start = null; return; }
     const dx = e.touches[0].clientX - start.x;
     const dy = e.touches[0].clientY - start.y;
-    if (dy > 10 && dy > RATIO * Math.abs(dx) && e.cancelable) e.preventDefault();
+    // Safari commits to scrolling on the first move, so cancel from the first downward pixel.
+    if (dy > 0 && dy >= Math.abs(dx) && e.cancelable) e.preventDefault();
   }, { passive: false });
+
+  // A second finger landing outside the player never reaches the target's listeners.
+  const doc = target.ownerDocument;
+  if (doc) {
+    doc.addEventListener('touchstart', (e) => {
+      if (e.touches && e.touches.length > 1) start = null;
+    }, { passive: true, capture: true });
+  }
 
   target.addEventListener('touchend', (e) => {
     const s = start;

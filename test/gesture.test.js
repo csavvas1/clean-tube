@@ -64,11 +64,26 @@ test('attachSwipe: touchmove cancels native scroll only for downward drags', () 
   let prevented = 0;
   const move = (x, y) => ({ touches: [touch(x, y)], cancelable: true, preventDefault: () => { prevented++; } });
   t.fire('touchstart', { touches: [touch(100, 100)] });
-  t.fire('touchmove', move(102, 130));
+  t.fire('touchmove', move(100, 101));
   assert.equal(prevented, 1);
+  t.fire('touchmove', move(102, 130));
+  assert.equal(prevented, 2);
   t.fire('touchmove', move(100, 60));
   t.fire('touchmove', move(160, 105));
-  assert.equal(prevented, 1);
+  assert.equal(prevented, 2);
+});
+
+test('attachSwipe: a second finger landing outside the target invalidates the swipe', () => {
+  const doc = fakeTarget();
+  const t = fakeTarget();
+  t.ownerDocument = doc;
+  const calls = [];
+  attachSwipe(t, { onDown: () => calls.push('down') });
+  assert.equal(doc.ls.touchstart[0].opts.capture, true);
+  t.fire('touchstart', { touches: [touch(100, 100)] });
+  doc.fire('touchstart', { touches: [touch(100, 100), touch(300, 300)] });
+  t.fire('touchend', { changedTouches: [touch(100, 260)], touches: [] });
+  assert.deepEqual(calls, []);
 });
 
 test('attachSwipe: a second finger mid-gesture invalidates the swipe', () => {
