@@ -1,4 +1,4 @@
-import { player } from './util.js';
+import { player, findVideo } from './util.js';
 
 let realHiddenAt = 0;
 
@@ -44,9 +44,11 @@ export function setupMediaSession(video, videoId) {
     artwork: [{ src: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`, sizes: '480x360', type: 'image/jpeg' }],
   });
   const set = (action, fn) => { try { ms.setActionHandler(action, fn); } catch (e) { /* unsupported */ } };
-  set('play', () => video.play());
-  set('pause', () => video.pause());
-  set('seekbackward', (d) => { video.currentTime = Math.max(0, video.currentTime - ((d && d.seekOffset) || 10)); });
-  set('seekforward', (d) => { video.currentTime = Math.min(video.duration || Infinity, video.currentTime + ((d && d.seekOffset) || 10)); });
-  set('seekto', (d) => { if (d && typeof d.seekTime === 'number') video.currentTime = d.seekTime; });
+  // YouTube may swap the <video> element; resolve it per action instead of capturing it.
+  const v = () => findVideo() || video;
+  set('play', () => v().play());
+  set('pause', () => v().pause());
+  set('seekbackward', (d) => { const x = v(); x.currentTime = Math.max(0, x.currentTime - ((d && d.seekOffset) || 10)); });
+  set('seekforward', (d) => { const x = v(); x.currentTime = Math.min(x.duration || Infinity, x.currentTime + ((d && d.seekOffset) || 10)); });
+  set('seekto', (d) => { if (d && typeof d.seekTime === 'number') v().currentTime = d.seekTime; });
 }
