@@ -1,6 +1,6 @@
 import { el, addStyle, findVideo, player, currentVideoId } from './util.js';
 import { watchHrefFrom } from './frame.js';
-import { attachSwipe, shouldComplete, rectTransform } from './gesture.js';
+import { attachSwipe, shouldComplete, rectTransform, fitRect, needsRefit } from './gesture.js';
 
 const BAR_H = '90px';
 const INSET = 'env(safe-area-inset-bottom, 0px)';
@@ -23,7 +23,6 @@ html.ct-docked #player-container-id video {
   width: 160px !important; height: 90px !important; left: 0 !important; top: 0 !important;
   object-fit: contain !important;
 }
-html.ct-docked #ct-buttons { display: none !important; }
 #ct-dock-tap { display: none; }
 html.ct-docked #ct-dock-tap {
   display: block; position: absolute; inset: 0; z-index: 100; cursor: pointer;
@@ -131,11 +130,24 @@ export function dock() {
   relayout();
 }
 
+// YouTube sizes the <video> with inline px and can keep the mini size after expanding.
+function fitVideo() {
+  if (isDocked()) return;
+  const v = findVideo();
+  const box = document.getElementById('movie_player');
+  if (!v || !box || !box.offsetWidth) return;
+  const want = fitRect({ width: box.offsetWidth, height: box.offsetHeight }, { width: v.videoWidth, height: v.videoHeight });
+  if (!needsRefit(v.offsetWidth, want.width)) return;
+  for (const k of ['width', 'height', 'left', 'top']) v.style.setProperty(k, `${want[k]}px`);
+}
+
 export function undock() {
   const bar = document.getElementById('ct-dockbar');
   if (bar) bar.remove();
   document.documentElement.classList.remove('ct-docked');
   relayout();
+  requestAnimationFrame(fitVideo);
+  setTimeout(fitVideo, 300);
 }
 
 export function closeMini() {
@@ -212,26 +224,23 @@ function settle(g, complete) {
   g.host.style.setProperty('transition', `transform ${ANIM_MS}ms ${EASE}`, 'important');
   paint(g, complete ? 1 : 0);
   setTimeout(() => {
+    // Clear the transform first so YouTube's resize handler measures the real layout, not a scaled one.
+    g.host.style.removeProperty('transform');
+    g.host.style.removeProperty('transition');
+    html.classList.remove('ct-dragging', 'ct-settling');
+    html.style.removeProperty('--ct-o');
+    gest = null;
     if (g.mode === 'dock') {
       if (complete) dock();
       else if (dockBar) dockBar.remove();
     } else if (complete) {
       undock();
     }
-    g.host.style.removeProperty('transform');
-    g.host.style.removeProperty('transition');
-    html.classList.remove('ct-dragging', 'ct-settling');
-    html.style.removeProperty('--ct-o');
-    gest = null;
   }, ANIM_MS + 20);
 }
 
 function endGesture(d, v) {
   if (gest) settle(gest, shouldComplete(Math.min(1, d / gest.span), v));
-}
-
-export function animateDock() {
-  if (beginGesture('dock')) settle(gest, true);
 }
 
 export function animateUndock() {

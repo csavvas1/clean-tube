@@ -31,6 +31,19 @@ export function rectTransform(at, to, p) {
   return `translate3d(${x}px, ${y}px, 0) scale(${s})`;
 }
 
+// object-fit: contain, centred: where media of the given intrinsic size sits inside box.
+export function fitRect(box, media) {
+  if (!media.width || !media.height) return { left: 0, top: 0, width: box.width, height: box.height };
+  const s = Math.min(box.width / media.width, box.height / media.height);
+  const width = round(media.width * s);
+  const height = round(media.height * s);
+  return { left: round((box.width - width) / 2), top: round((box.height - height) / 2), width, height };
+}
+
+export function needsRefit(actualWidth, expectedWidth) {
+  return expectedWidth > 0 && actualWidth < 0.9 * expectedWidth;
+}
+
 const handlers = new WeakMap();
 
 // drag: { dir() -> 'down'|'up'|null, start(dir) -> false to refuse, move(d), end(d, v) }; d is px in dir, >= 0.
@@ -58,7 +71,7 @@ export function attachSwipe(target, { onDown, onSide, drag } = {}) {
       ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), axis: null }
       : null;
     last = prev = start && { y: start.y, t: start.t };
-  }, { passive: true });
+  }, { passive: true, capture: true });
 
   // Non-passive so a drag on the player doesn't also scroll or pull-to-refresh the page.
   target.addEventListener('touchmove', (e) => {
@@ -84,9 +97,9 @@ export function attachSwipe(target, { onDown, onSide, drag } = {}) {
     }
     // Safari commits to scrolling on the first move, so cancel from the first downward pixel.
     if (dy > 0 && dy >= Math.abs(dx) && e.cancelable) e.preventDefault();
-  }, { passive: false });
+  }, { passive: false, capture: true });
 
-  target.addEventListener('touchcancel', cancel, { passive: true });
+  target.addEventListener('touchcancel', cancel, { passive: true, capture: true });
 
   // A second finger landing outside the player never reaches the target's listeners.
   const doc = target.ownerDocument;
@@ -117,5 +130,5 @@ export function attachSwipe(target, { onDown, onSide, drag } = {}) {
     const h = handlers.get(target) || {};
     if (kind === 'down' && h.onDown) h.onDown();
     else if (kind === 'side' && h.onSide) h.onSide();
-  }, { passive: true });
+  }, { passive: true, capture: true });
 }

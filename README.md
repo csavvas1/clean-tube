@@ -4,7 +4,7 @@ Ad-free, app-like YouTube in iPhone Safari. One userscript for m.youtube.com:
 
 - ads removed before the player sees them (plus a fast-skip fallback)
 - keeps playing with the screen locked or Safari in the background, with lock-screen controls
-- Picture in Picture (automatic when you leave Safari, or the **PiP** button)
+- Picture in Picture when you leave Safari from YouTube's full-screen view
 - swipe the video down for a mini player and keep browsing
 - SponsorBlock skips sponsor segments
 - highest available quality
@@ -24,9 +24,9 @@ Ad-free, app-like YouTube in iPhone Safari. One userscript for m.youtube.com:
 | Do this | Get this |
 |---|---|
 | Lock the phone / switch app while a video plays | Audio keeps going; control it from the lock screen |
-| Tap **PiP** (top-right of the video) or leave Safari | Floating video |
-| Swipe the video **down**, or tap **⌄** | Mini player at the bottom; browse above it |
-| Tap the mini video or its title | Back to full size |
+| Tap YouTube's full-screen button, then swipe home | Floating video (iOS only does PiP from full screen) |
+| Swipe the video **down** | Mini player at the bottom; browse above it |
+| Tap or swipe up on the mini video or its title | Back to full size |
 | Tap a video while browsing in mini mode | It opens full size |
 | Tap **✕** or swipe the mini bar sideways | Stop and close the mini player |
 
@@ -60,8 +60,8 @@ Add `&cleantube=off` (or `?cleantube=off`) to any m.youtube.com URL to load that
 |---|---|
 | Nothing changes, ads still show | Userscripts must be **Allowed** for m.youtube.com (step 2); make sure you're on **m.**youtube.com, not the YouTube app. |
 | Stops when locked | Start playback first, then lock. If iOS still pauses it, press play on the lock screen once. |
-| No PiP button | Reload the page. Check `autoPip` / PiP in iOS settings (step 4). |
-| Mini player missing | Check `miniPlayer` is `true` in the config block. Otherwise use PiP. |
+| No PiP when leaving Safari | Go full screen first (YouTube's button), then leave. Check `autoPip` / PiP in iOS settings (step 4). |
+| Mini player missing | Check `miniPlayer` is `true` in the config block. Swipe down on the video itself. |
 | Something broke after a YouTube change | Use the kill switch to confirm, then open an issue on the repo. |
 
 ## Development

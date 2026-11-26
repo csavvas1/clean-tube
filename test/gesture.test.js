@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifySwipe, attachSwipe, shouldComplete, rectTransform } from '../src/gesture.js';
+import { classifySwipe, attachSwipe, shouldComplete, rectTransform, fitRect, needsRefit } from '../src/gesture.js';
 
 test('classifySwipe: down', () => {
   assert.equal(classifySwipe(0, 120, 200), 'down');
@@ -44,6 +44,14 @@ test('attachSwipe: passive touch listeners, fires onDown / onSide', () => {
   t.fire('touchstart', { touches: [touch(100, 100)] });
   t.fire('touchend', { changedTouches: [touch(102, 110)] });
   assert.deepEqual(calls, ['down', 'side']);
+});
+
+test('attachSwipe: target listeners use capture so player overlays that stop propagation cannot swallow the swipe', () => {
+  const t = fakeTarget();
+  attachSwipe(t, {});
+  for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+    assert.equal(t.ls[type][0].opts.capture, true, type);
+  }
 });
 
 test('attachSwipe: ignores multi-touch and missing handlers', () => {
@@ -124,6 +132,24 @@ test('rectTransform interpolates position and uniform scale from top-left', () =
   assert.equal(rectTransform(full, mini, 1), 'translate3d(0px, 500px, 0) scale(0.4)');
   assert.equal(rectTransform(full, mini, 0.5), 'translate3d(0px, 250px, 0) scale(0.7)');
   assert.equal(rectTransform(mini, full, 1), 'translate3d(0px, -500px, 0) scale(2.5)');
+});
+
+test('fitRect: contain-fits media in box, centred', () => {
+  assert.deepEqual(fitRect({ width: 400, height: 225 }, { width: 1920, height: 1080 }), { left: 0, top: 0, width: 400, height: 225 });
+  assert.deepEqual(fitRect({ width: 400, height: 300 }, { width: 1600, height: 900 }), { left: 0, top: 37.5, width: 400, height: 225 });
+  assert.deepEqual(fitRect({ width: 400, height: 225 }, { width: 1080, height: 1920 }), { left: 136.719, top: 0, width: 126.563, height: 225 });
+});
+
+test('fitRect: unknown media size fills the box', () => {
+  assert.deepEqual(fitRect({ width: 400, height: 225 }, { width: 0, height: 0 }), { left: 0, top: 0, width: 400, height: 225 });
+});
+
+test('needsRefit: video clearly narrower than its contain-fit width', () => {
+  assert.equal(needsRefit(160, 393), true);
+  assert.equal(needsRefit(300, 393), true);
+  assert.equal(needsRefit(393, 393), false);
+  assert.equal(needsRefit(126, 126.563), false);
+  assert.equal(needsRefit(160, 0), false);
 });
 
 function dragSpy(dir = 'down', startResult) {

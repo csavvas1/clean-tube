@@ -32,12 +32,6 @@ html, body {
 }
 input, textarea, [contenteditable] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 #player-container-id { touch-action: none; }
-#ct-buttons { position: absolute; top: 8px; left: 8px; z-index: 60; display: flex; gap: 6px; }
-#ct-pip, #ct-dock-btn {
-  min-width: 36px; height: 30px; padding: 0 8px; border: 0; border-radius: 15px;
-  background: rgba(0,0,0,.55); color: #fff; font: 600 13px/30px -apple-system, system-ui, sans-serif;
-  -webkit-tap-highlight-color: transparent; cursor: pointer;
-}
 `;
 
 export const SHORTS_CSS = `

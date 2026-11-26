@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean Tube
 // @namespace    https://github.com/csavvas1/clean-tube
-// @version      1.2.0
+// @version      1.3.0
 // @description  Ad-free, app-like m.youtube.com for iPhone Safari
 // @match        *://m.youtube.com/*
 // @run-at       document-start
@@ -352,39 +352,6 @@ var CT_CONFIG = {
     }
     video.setAttribute("playsinline", "");
   }
-  function togglePip(video) {
-    if (!video) return;
-    if (typeof video.webkitSetPresentationMode === "function") {
-      const mode = video.webkitPresentationMode === "picture-in-picture" ? "inline" : "picture-in-picture";
-      video.webkitSetPresentationMode(mode);
-    } else if (document.pictureInPictureElement) {
-      document.exitPictureInPicture().catch(() => {
-      });
-    } else if (video.requestPictureInPicture) {
-      video.requestPictureInPicture().catch(() => {
-      });
-    }
-  }
-  function installButtons({ getVideo, onDock, showDock }) {
-    const host = document.getElementById("player-container-id");
-    if (!host || host.querySelector("#ct-buttons")) return;
-    const wrap = el("div", { id: "ct-buttons" });
-    const pipBtn = el("button", { id: "ct-pip", type: "button", "aria-label": "Picture in picture" }, "PiP");
-    pipBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      togglePip(getVideo());
-    });
-    wrap.appendChild(pipBtn);
-    if (showDock) {
-      const dockBtn = el("button", { id: "ct-dock-btn", type: "button", "aria-label": "Mini player" }, "\u2304");
-      dockBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        onDock();
-      });
-      wrap.appendChild(dockBtn);
-    }
-    host.appendChild(wrap);
-  }
 
   // src/quality.js
   function applyMaxQuality(videoId) {
@@ -482,12 +449,6 @@ html, body {
 }
 input, textarea, [contenteditable] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 #player-container-id { touch-action: none; }
-#ct-buttons { position: absolute; top: 8px; left: 8px; z-index: 60; display: flex; gap: 6px; }
-#ct-pip, #ct-dock-btn {
-  min-width: 36px; height: 30px; padding: 0 8px; border: 0; border-radius: 15px;
-  background: rgba(0,0,0,.55); color: #fff; font: 600 13px/30px -apple-system, system-ui, sans-serif;
-  -webkit-tap-highlight-color: transparent; cursor: pointer;
-}
 `;
   var SHORTS_CSS = `
 ytm-reel-shelf-renderer,
@@ -603,6 +564,16 @@ ytm-compact-video-renderer:has(a[href^="/shorts"]) { display: none !important; }
     const s = round(1 + (to.width / at.width - 1) * p);
     return `translate3d(${x}px, ${y}px, 0) scale(${s})`;
   }
+  function fitRect(box, media) {
+    if (!media.width || !media.height) return { left: 0, top: 0, width: box.width, height: box.height };
+    const s = Math.min(box.width / media.width, box.height / media.height);
+    const width = round(media.width * s);
+    const height = round(media.height * s);
+    return { left: round((box.width - width) / 2), top: round((box.height - height) / 2), width, height };
+  }
+  function needsRefit(actualWidth, expectedWidth) {
+    return expectedWidth > 0 && actualWidth < 0.9 * expectedWidth;
+  }
   var handlers = /* @__PURE__ */ new WeakMap();
   function attachSwipe(target, { onDown, onSide, drag } = {}) {
     if (!target) return;
@@ -623,7 +594,7 @@ ytm-compact-video-renderer:has(a[href^="/shorts"]) { display: none !important; }
       active = null;
       start = e.touches && e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), axis: null } : null;
       last = prev = start && { y: start.y, t: start.t };
-    }, { passive: true });
+    }, { passive: true, capture: true });
     target.addEventListener("touchmove", (e) => {
       if (!start) return;
       if (!e.touches || e.touches.length !== 1) {
@@ -647,8 +618,8 @@ ytm-compact-video-renderer:has(a[href^="/shorts"]) { display: none !important; }
         return;
       }
       if (dy > 0 && dy >= Math.abs(dx) && e.cancelable) e.preventDefault();
-    }, { passive: false });
-    target.addEventListener("touchcancel", cancel, { passive: true });
+    }, { passive: false, capture: true });
+    target.addEventListener("touchcancel", cancel, { passive: true, capture: true });
     const doc = target.ownerDocument;
     if (doc) {
       doc.addEventListener("touchstart", (e) => {
@@ -676,7 +647,7 @@ ytm-compact-video-renderer:has(a[href^="/shorts"]) { display: none !important; }
       const h = handlers.get(target) || {};
       if (kind === "down" && h.onDown) h.onDown();
       else if (kind === "side" && h.onSide) h.onSide();
-    }, { passive: true });
+    }, { passive: true, capture: true });
   }
 
   // src/miniplayer.js
@@ -700,7 +671,6 @@ html.ct-docked #player-container-id video {
   width: 160px !important; height: 90px !important; left: 0 !important; top: 0 !important;
   object-fit: contain !important;
 }
-html.ct-docked #ct-buttons { display: none !important; }
 #ct-dock-tap { display: none; }
 html.ct-docked #ct-dock-tap {
   display: block; position: absolute; inset: 0; z-index: 100; cursor: pointer;
@@ -810,11 +780,22 @@ html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity 
     syncBar();
     relayout();
   }
+  function fitVideo() {
+    if (isDocked()) return;
+    const v = findVideo();
+    const box = document.getElementById("movie_player");
+    if (!v || !box || !box.offsetWidth) return;
+    const want = fitRect({ width: box.offsetWidth, height: box.offsetHeight }, { width: v.videoWidth, height: v.videoHeight });
+    if (!needsRefit(v.offsetWidth, want.width)) return;
+    for (const k of ["width", "height", "left", "top"]) v.style.setProperty(k, `${want[k]}px`);
+  }
   function undock() {
     const bar = document.getElementById("ct-dockbar");
     if (bar) bar.remove();
     document.documentElement.classList.remove("ct-docked");
     relayout();
+    requestAnimationFrame(fitVideo);
+    setTimeout(fitVideo, 300);
   }
   function closeMini() {
     const v = findVideo();
@@ -887,24 +868,21 @@ html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity 
     g.host.style.setProperty("transition", `transform ${ANIM_MS}ms ${EASE}`, "important");
     paint(g, complete ? 1 : 0);
     setTimeout(() => {
+      g.host.style.removeProperty("transform");
+      g.host.style.removeProperty("transition");
+      html.classList.remove("ct-dragging", "ct-settling");
+      html.style.removeProperty("--ct-o");
+      gest = null;
       if (g.mode === "dock") {
         if (complete) dock();
         else if (dockBar) dockBar.remove();
       } else if (complete) {
         undock();
       }
-      g.host.style.removeProperty("transform");
-      g.host.style.removeProperty("transition");
-      html.classList.remove("ct-dragging", "ct-settling");
-      html.style.removeProperty("--ct-o");
-      gest = null;
     }, ANIM_MS + 20);
   }
   function endGesture(d, v) {
     if (gest) settle(gest, shouldComplete(Math.min(1, d / gest.span), v));
-  }
-  function animateDock() {
-    if (beginGesture("dock")) settle(gest, true);
   }
   function animateUndock() {
     if (beginGesture("undock")) settle(gest, true);
@@ -985,7 +963,6 @@ html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity 
     const video = await waitFor(findVideo, 15e3, 250);
     if (!video || currentVideoId() !== id) return;
     safe("pip", () => enablePip(video, config.autoPip));
-    safe("buttons", () => installButtons({ getVideo: findVideo, onDock: animateDock, showDock: config.miniPlayer }));
     if (config.miniPlayer) {
       safe("swipe", () => attachDockGestures(document.getElementById("player-container-id")));
     }

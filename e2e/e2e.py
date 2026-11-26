@@ -101,7 +101,7 @@ def main():
         served = safe_eval(ctx_page, AD_KEYS_FOUND, [])
         print(f"[INFO] control run ad keys served by YouTube: {served or 'none'}")
         record("control: kill switch leaves page untouched",
-               safe_eval(ctx_page, "() => !document.getElementById('ct-buttons')", False))
+               safe_eval(ctx_page, "() => !document.getElementById('ct-ui')", False))
         ctx_page.close()
 
         ctx.add_init_script(path=str(DIST))
@@ -127,17 +127,12 @@ def main():
 
         pip = safe_eval(page, """() => {
           const v = document.querySelector('video');
-          const b = document.getElementById('ct-pip');
-          const host = document.getElementById('player-container-id');
-          if (!v || !b || !host) return 'missing ' + [!v && 'video', !b && '#ct-pip', !host && 'host'].filter(Boolean).join(',');
+          if (!v) return 'missing video';
           if (!v.hasAttribute('autopictureinpicture')) return 'no autopictureinpicture';
           if (v.hasAttribute('disablepictureinpicture')) return 'disablepictureinpicture still set';
-          const r = b.getBoundingClientRect(), h = host.getBoundingClientRect();
-          if (!(r.left >= h.left && r.right <= h.right && r.top >= h.top && r.bottom <= h.bottom)) return 'button outside player';
-          const w = document.getElementById('ct-buttons').getBoundingClientRect();
-          return w.right <= h.left + h.width / 2 ? 'ok' : 'buttons overlap YouTube top-right controls';
+          return document.querySelector('#player-container-id [id^="ct-"]:not(#ct-dock-tap)') ? 'overlay buttons present' : 'ok';
         }""", "eval failed")
-        record("(d) PiP enabled + button in player", pip == "ok", "" if pip == "ok" else pip)
+        record("(d) auto-PiP enabled, no overlay buttons", pip == "ok", "" if pip == "ok" else pip)
 
         hidden = safe_eval(page, """() => ['ytm-mealbar-promo-renderer', 'ytm-statement-banner-renderer'].every((t) => {
           const n = document.createElement(t);
@@ -161,12 +156,14 @@ DOCKED = "() => document.documentElement.classList.contains('ct-docked')"
 SAME_VIDEO = "() => { const v = document.querySelector('#player-container-id video'); return !!v && v.__ctMark === 42; }"
 
 
+# Dispatched on whatever is topmost at the player centre, as a real finger would hit it.
 DRAG = """(dy) => {
   const host = document.getElementById('player-container-id');
   const r = host.getBoundingClientRect();
   const x = r.left + r.width / 2, y0 = r.top + r.height / 2;
-  const mk = (y) => new Touch({ identifier: 1, target: host, clientX: x, clientY: y });
-  const fire = (type, y, touching) => host.dispatchEvent(new TouchEvent(type, {
+  const tgt = document.elementFromPoint(x, y0) || host;
+  const mk = (y) => new Touch({ identifier: 1, target: tgt, clientX: x, clientY: y });
+  const fire = (type, y, touching) => tgt.dispatchEvent(new TouchEvent(type, {
     touches: touching ? [mk(y)] : [], changedTouches: [mk(y)], bubbles: true, cancelable: true }));
   fire('touchstart', y0, true);
   fire('touchmove', y0 + dy / 2, true);
@@ -185,30 +182,47 @@ def drag(page, dy):
         return None
 
 
+VIDEO_FILLS_PLAYER = """() => {
+  const v = document.querySelector('#player-container-id video');
+  const mp = document.getElementById('movie_player');
+  return !!v && !!mp && v.offsetWidth >= 0.9 * mp.offsetWidth && mp.offsetWidth > 200;
+}"""
+
+
+def tap_player(page):
+    box = safe_eval(page, """() => { const b = document.getElementById('player-container-id').getBoundingClientRect();
+        return [b.left + b.width / 2, b.top + b.height / 2]; }""")
+    if box:
+        page.touchscreen.tap(box[0], box[1])
+        time.sleep(0.4)
+
+
 def run_dock_checks(page):
-    if not safe_eval(page, "() => !!document.getElementById('ct-dock-btn')", False):
+    if not safe_eval(page, "() => !!document.getElementById('ct-dock')", False):
         record("(f) mini player", None, "(disabled in config)")
         return
     safe_eval(page, "() => { document.querySelector('#player-container-id video').__ctMark = 42; }")
+    # Tapping first brings up YouTube's controls overlay, which stops touch propagation.
+    tap_player(page)
     t_down = drag(page, 160)
-    record("(f0) player follows finger during drag", bool(re.search(r"translate3d\(0px, [1-9]", t_down or "")), t_down or "")
-    swiped = wait_true(page, DOCKED, 2)
-    if not swiped:
-        page.click("#ct-dock-btn")
+    record("(f0) player follows finger during drag (after tap)", bool(re.search(r"translate3d\(0px, [1-9]", t_down or "")), t_down or "")
     docked = wait_true(page, DOCKED, 3) and wait_true(page, "() => !!document.getElementById('ct-browse')", 3)
-    record("(f1) docks" + ("" if swiped else " (via button; swipe did not)"), docked)
+    record("(f1) swipe down docks", docked)
     if not docked:
         return
 
     drag(page, -160)
     expanded = wait_true(page, "() => !document.documentElement.classList.contains('ct-docked')", 2)
     record("(f4) swipe up on mini player expands", expanded and safe_eval(page, SAME_VIDEO, False))
-    if expanded:
-        page.click("#ct-dock-btn")
-        if not wait_true(page, DOCKED, 3):
-            record("(f4b) re-dock via button", False)
-            return
-        time.sleep(0.5)
+    if not expanded:
+        return
+    record("(f5) video fills the player after expanding", wait_true(page, VIDEO_FILLS_PLAYER, 2))
+    time.sleep(0.5)
+    drag(page, 160)
+    if not wait_true(page, DOCKED, 3):
+        record("(f4b) re-dock via swipe", False)
+        return
+    time.sleep(0.5)
 
     frame = page.query_selector("#ct-browse").content_frame()
     for q in ["music", "news", "cooking"]:

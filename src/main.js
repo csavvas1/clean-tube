@@ -3,12 +3,12 @@ import { safe, onReady, findVideo, player, currentVideoId, waitFor } from './uti
 import { installHooks } from './hooks.js';
 import { installVisibilityOverride, setupMediaSession } from './background.js';
 import { startAdSkip } from './adskip.js';
-import { enablePip, installButtons } from './pip.js';
+import { enablePip } from './pip.js';
 import { maxQuality } from './quality.js';
 import { attachSponsorBlock } from './sponsorblock.js';
 import { installUi, blockAppPrompts } from './ui.js';
 import { startFrameMode } from './frame.js';
-import { initMiniPlayer, animateDock, undock, isDocked, prewarmBrowse, attachDockGestures } from './miniplayer.js';
+import { initMiniPlayer, undock, isDocked, prewarmBrowse, attachDockGestures } from './miniplayer.js';
 
 function inFrame() {
   try { return window.top !== window; } catch { return true; }
@@ -43,7 +43,6 @@ async function onWatchPage(config) {
   if (!video || currentVideoId() !== id) return;
 
   safe('pip', () => enablePip(video, config.autoPip));
-  safe('buttons', () => installButtons({ getVideo: findVideo, onDock: animateDock, showDock: config.miniPlayer }));
   if (config.miniPlayer) {
     safe('swipe', () => attachDockGestures(document.getElementById('player-container-id')));
   }

@@ -9,16 +9,8 @@ test('UI_CSS hides upsells and ad containers', () => {
   assert.match(UI_CSS, /display:\s*none\s*!important/);
 });
 
-test('UI_CSS styles the player buttons', () => {
-  assert.ok(UI_CSS.includes('#ct-buttons'));
-  assert.ok(UI_CSS.includes('#ct-pip'));
-  assert.ok(UI_CSS.includes('#ct-dock-btn'));
-});
-
-test('UI_CSS keeps our buttons top-left, clear of YouTube top-right controls', () => {
-  const rule = UI_CSS.match(/#ct-buttons\s*\{([^}]*)\}/)[1];
-  assert.match(rule, /left:\s*8px/);
-  assert.doesNotMatch(rule, /right:/);
+test('UI_CSS adds no overlay buttons to the player', () => {
+  for (const id of ['#ct-buttons', '#ct-pip', '#ct-dock-btn']) assert.ok(!UI_CSS.includes(id), id);
 });
 
 test('UI_CSS stops browser pan/pull-to-refresh on the player and pinch/double-tap zoom', () => {
