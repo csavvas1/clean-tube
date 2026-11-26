@@ -29,8 +29,9 @@ html.ct-docked #ct-dock-tap {
 }
 #ct-browse {
   position: fixed; top: 0; left: 0; width: 100%; height: calc(100% - ${BAR_H} - ${INSET});
-  border: 0; z-index: 9998; background: #fff;
+  border: 0; z-index: 9998; background: #fff; visibility: hidden; pointer-events: none;
 }
+html.ct-docked #ct-browse { visibility: visible; pointer-events: auto; }
 #ct-dockbar {
   position: fixed; left: 0; right: 0; bottom: 0; height: calc(${BAR_H} + ${INSET});
   padding: 0 8px ${INSET} 168px; box-sizing: border-box;
@@ -99,6 +100,12 @@ function ensureTapLayer(host) {
   host.appendChild(tap);
 }
 
+// The browse frame loads hidden ahead of time and stays alive, so docking is instant and keeps its scroll spot.
+export function prewarmBrowse() {
+  if (!inited || document.getElementById('ct-browse') || !document.body) return;
+  document.body.appendChild(el('iframe', { id: 'ct-browse', src: '/', title: 'Browse' }));
+}
+
 export function dock() {
   if (isDocked()) return;
   const host = document.getElementById('player-container-id');
@@ -107,15 +114,13 @@ export function dock() {
   // Reuse one bar so attachSwipe's listeners are registered only once per session.
   if (!dockBar) dockBar = buildBar();
   document.body.appendChild(dockBar);
-  document.body.appendChild(el('iframe', { id: 'ct-browse', src: '/', title: 'Browse' }));
+  prewarmBrowse();
   document.documentElement.classList.add('ct-docked');
   syncBar();
   relayout();
 }
 
 export function undock() {
-  const frame = document.getElementById('ct-browse');
-  if (frame) frame.remove();
   const bar = document.getElementById('ct-dockbar');
   if (bar) bar.remove();
   document.documentElement.classList.remove('ct-docked');

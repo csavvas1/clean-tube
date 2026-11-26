@@ -27,4 +27,10 @@ export function startFrameMode(win) {
     e.stopImmediatePropagation();
     win.parent.postMessage({ ct: 'play', href }, origin);
   }, true);
+  // Videos only play in the parent; feed previews here would waste data and fight for audio.
+  if (win.document) {
+    win.document.addEventListener('play', (e) => {
+      if (e.target && e.target.tagName === 'VIDEO') e.target.pause();
+    }, true);
+  }
 }

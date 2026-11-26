@@ -15,6 +15,17 @@ test('UI_CSS styles the player buttons', () => {
   assert.ok(UI_CSS.includes('#ct-dock-btn'));
 });
 
+test('UI_CSS keeps our buttons top-left, clear of YouTube top-right controls', () => {
+  const rule = UI_CSS.match(/#ct-buttons\s*\{([^}]*)\}/)[1];
+  assert.match(rule, /left:\s*8px/);
+  assert.doesNotMatch(rule, /right:/);
+});
+
+test('UI_CSS stops browser pan/pull-to-refresh on the player and double-tap zoom', () => {
+  assert.match(UI_CSS, /#player-container-id\s*\{[^}]*touch-action:\s*none/);
+  assert.match(UI_CSS, /html\s*\{[^}]*touch-action:\s*manipulation/);
+});
+
 test('SHORTS_CSS targets shorts shelves and links', () => {
   assert.ok(SHORTS_CSS.includes('ytm-reel-shelf-renderer'));
   assert.ok(SHORTS_CSS.includes('a[href^="/shorts"]'));

@@ -133,7 +133,9 @@ def main():
           if (!v.hasAttribute('autopictureinpicture')) return 'no autopictureinpicture';
           if (v.hasAttribute('disablepictureinpicture')) return 'disablepictureinpicture still set';
           const r = b.getBoundingClientRect(), h = host.getBoundingClientRect();
-          return r.left >= h.left && r.right <= h.right && r.top >= h.top && r.bottom <= h.bottom ? 'ok' : 'button outside player';
+          if (!(r.left >= h.left && r.right <= h.right && r.top >= h.top && r.bottom <= h.bottom)) return 'button outside player';
+          const w = document.getElementById('ct-buttons').getBoundingClientRect();
+          return w.right <= h.left + h.width / 2 ? 'ok' : 'buttons overlap YouTube top-right controls';
         }""", "eval failed")
         record("(d) PiP enabled + button in player", pip == "ok", "" if pip == "ok" else pip)
 
@@ -190,7 +192,7 @@ def run_dock_checks(page):
     link.wait_for(timeout=10000)
     link.click()
     navigated = wait_true(page, f"""() => !document.documentElement.classList.contains('ct-docked')
-        && !document.getElementById('ct-browse')
+        && getComputedStyle(document.getElementById('ct-browse')).visibility === 'hidden'
         && new URLSearchParams(location.search).get('v') !== '{VID}'""", 10)
     safe_eval(page, KICK)
     record("(f3) tap in frame opens video full-size", navigated and wait_true(

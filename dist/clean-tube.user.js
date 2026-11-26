@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean Tube
 // @namespace    https://github.com/csavvas1/clean-tube
-// @version      1.0.0
+// @version      1.1.0
 // @description  Ad-free, app-like m.youtube.com for iPhone Safari
 // @match        *://m.youtube.com/*
 // @run-at       document-start
@@ -186,6 +186,16 @@ var CT_CONFIG = {
 
   // src/background.js
   var realHiddenAt = 0;
+  var lastUserAt = 0;
+  var USER_MS = 1e3;
+  var HIDDEN_MS = 2e3;
+  function markUserPause() {
+    lastUserAt = Date.now();
+  }
+  function shouldResume({ ended, now, lastUserAt: user, hidden, hiddenAt }) {
+    if (ended || now - user < USER_MS) return false;
+    return hidden || now - hiddenAt < HIDDEN_MS;
+  }
   function installVisibilityOverride(win) {
     const doc = win.document;
     const desc = Object.getOwnPropertyDescriptor(win.Document.prototype, "hidden");
@@ -204,19 +214,52 @@ var CT_CONFIG = {
       doc.hasFocus = () => true;
     } catch (e) {
     }
+    let interrupted = null;
+    const resume = (v) => {
+      if (v.paused && !v.ended) v.play().catch(() => {
+      });
+    };
+    const check = (v) => shouldResume({
+      ended: v.ended,
+      now: Date.now(),
+      lastUserAt,
+      hidden: realHidden(),
+      hiddenAt: realHiddenAt
+    });
     const swallow = (e) => {
-      if (e.type !== "blur" && realHidden()) realHiddenAt = Date.now();
+      if (e.type !== "blur") {
+        if (realHidden()) {
+          realHiddenAt = Date.now();
+        } else if (interrupted) {
+          const v = interrupted;
+          interrupted = null;
+          if (Date.now() - lastUserAt >= USER_MS) resume(v);
+        }
+      }
       if (e.type === "blur" && e.target !== win) return;
       e.stopImmediatePropagation();
     };
     for (const t of ["visibilitychange", "webkitvisibilitychange", "blur"]) {
       win.addEventListener(t, swallow, true);
     }
+    for (const t of ["touchend", "click", "keydown"]) {
+      doc.addEventListener(t, (e) => {
+        if (e.isTrusted) lastUserAt = Date.now();
+      }, true);
+    }
     doc.addEventListener("pause", (e) => {
       const v = e.target;
-      if (v && v.tagName === "VIDEO" && !v.ended && Date.now() - realHiddenAt < 2e3) {
-        v.play().catch(() => {
-        });
+      if (!v || v.tagName !== "VIDEO") return;
+      if (check(v)) {
+        interrupted = v;
+        resume(v);
+      } else if (!v.ended && Date.now() - lastUserAt >= USER_MS) {
+        setTimeout(() => {
+          if (check(v)) {
+            interrupted = v;
+            resume(v);
+          }
+        }, 500);
       }
     }, true);
   }
@@ -238,7 +281,10 @@ var CT_CONFIG = {
     };
     const v = () => findVideo() || video;
     set("play", () => v().play());
-    set("pause", () => v().pause());
+    set("pause", () => {
+      markUserPause();
+      v().pause();
+    });
     set("seekbackward", (d) => {
       const x = v();
       x.currentTime = Math.max(0, x.currentTime - (d && d.seekOffset || 10));
@@ -424,7 +470,9 @@ var CT_CONFIG = {
   ];
   var UI_CSS = `
 ${HIDE.join(",\n")} { display: none !important; }
-#ct-buttons { position: absolute; top: 8px; right: 8px; z-index: 60; display: flex; gap: 6px; }
+html { touch-action: manipulation; }
+#player-container-id { touch-action: none; }
+#ct-buttons { position: absolute; top: 8px; left: 8px; z-index: 60; display: flex; gap: 6px; }
 #ct-pip, #ct-dock-btn {
   min-width: 36px; height: 30px; padding: 0 8px; border: 0; border-radius: 15px;
   background: rgba(0,0,0,.55); color: #fff; font: 600 13px/30px -apple-system, system-ui, sans-serif;
@@ -444,6 +492,9 @@ ytm-compact-video-renderer:has(a[href^="/shorts"]) { display: none !important; }
   }
   function installUi(config) {
     addStyle(buildCss(config), "ct-ui");
+    for (const t of ["gesturestart", "gesturechange"]) {
+      document.addEventListener(t, (e) => e.preventDefault(), { passive: false });
+    }
   }
 
   // src/gesture.js
@@ -529,6 +580,11 @@ ytm-compact-video-renderer:has(a[href^="/shorts"]) { display: none !important; }
       e.stopImmediatePropagation();
       win.parent.postMessage({ ct: "play", href }, origin);
     }, true);
+    if (win.document) {
+      win.document.addEventListener("play", (e) => {
+        if (e.target && e.target.tagName === "VIDEO") e.target.pause();
+      }, true);
+    }
   }
 
   // src/miniplayer.js
@@ -558,8 +614,9 @@ html.ct-docked #ct-dock-tap {
 }
 #ct-browse {
   position: fixed; top: 0; left: 0; width: 100%; height: calc(100% - ${BAR_H} - ${INSET});
-  border: 0; z-index: 9998; background: #fff;
+  border: 0; z-index: 9998; background: #fff; visibility: hidden; pointer-events: none;
 }
+html.ct-docked #ct-browse { visibility: visible; pointer-events: auto; }
 #ct-dockbar {
   position: fixed; left: 0; right: 0; bottom: 0; height: calc(${BAR_H} + ${INSET});
   padding: 0 8px ${INSET} 168px; box-sizing: border-box;
@@ -634,6 +691,10 @@ html.ct-docked #ct-dock-tap {
     });
     host.appendChild(tap);
   }
+  function prewarmBrowse() {
+    if (!inited || document.getElementById("ct-browse") || !document.body) return;
+    document.body.appendChild(el("iframe", { id: "ct-browse", src: "/", title: "Browse" }));
+  }
   function dock() {
     if (isDocked()) return;
     const host = document.getElementById("player-container-id");
@@ -641,14 +702,12 @@ html.ct-docked #ct-dock-tap {
     ensureTapLayer(host);
     if (!dockBar) dockBar = buildBar();
     document.body.appendChild(dockBar);
-    document.body.appendChild(el("iframe", { id: "ct-browse", src: "/", title: "Browse" }));
+    prewarmBrowse();
     document.documentElement.classList.add("ct-docked");
     syncBar();
     relayout();
   }
   function undock() {
-    const frame = document.getElementById("ct-browse");
-    if (frame) frame.remove();
     const bar = document.getElementById("ct-dockbar");
     if (bar) bar.remove();
     document.documentElement.classList.remove("ct-docked");
@@ -749,6 +808,7 @@ html.ct-docked #ct-dock-tap {
       return d && d.video_id === id;
     }, 1e4, 250);
     if (ready && currentVideoId() === id) safe("mediasession", () => setupMediaSession(video, id));
+    if (config.miniPlayer) setTimeout(() => safe("prewarm", prewarmBrowse), 4e3);
   }
   function run() {
     if (location.hostname !== "m.youtube.com") return;

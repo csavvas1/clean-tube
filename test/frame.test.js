@@ -48,6 +48,19 @@ test('startFrameMode: one capture click listener', () => {
   assert.equal(w.ls[0].capture, true);
 });
 
+test('startFrameMode: feed previews in the browse frame are paused', () => {
+  const w = fakeWin();
+  const docLs = [];
+  w.document = { addEventListener: (t, fn, capture) => docLs.push({ t, fn, capture }) };
+  startFrameMode(w);
+  const play = docLs.find((l) => l.t === 'play');
+  assert.ok(play && play.capture === true);
+  let paused = 0;
+  play.fn({ target: { tagName: 'VIDEO', pause: () => paused++ } });
+  play.fn({ target: { tagName: 'AUDIO', pause: () => paused++ } });
+  assert.equal(paused, 1);
+});
+
 test('startFrameMode: video tap posts play to parent and is cancelled', () => {
   const w = fakeWin();
   startFrameMode(w);

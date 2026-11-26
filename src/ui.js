@@ -19,7 +19,9 @@ const HIDE = [
 
 export const UI_CSS = `
 ${HIDE.join(',\n')} { display: none !important; }
-#ct-buttons { position: absolute; top: 8px; right: 8px; z-index: 60; display: flex; gap: 6px; }
+html { touch-action: manipulation; }
+#player-container-id { touch-action: none; }
+#ct-buttons { position: absolute; top: 8px; left: 8px; z-index: 60; display: flex; gap: 6px; }
 #ct-pip, #ct-dock-btn {
   min-width: 36px; height: 30px; padding: 0 8px; border: 0; border-radius: 15px;
   background: rgba(0,0,0,.55); color: #fff; font: 600 13px/30px -apple-system, system-ui, sans-serif;
@@ -42,4 +44,8 @@ export function buildCss(config) {
 
 export function installUi(config) {
   addStyle(buildCss(config), 'ct-ui');
+  // iOS ignores user-scalable=no; cancelling Safari's gesture events is what blocks pinch-zoom.
+  for (const t of ['gesturestart', 'gesturechange']) {
+    document.addEventListener(t, (e) => e.preventDefault(), { passive: false });
+  }
 }

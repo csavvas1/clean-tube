@@ -9,7 +9,7 @@ import { attachSponsorBlock } from './sponsorblock.js';
 import { installUi } from './ui.js';
 import { attachSwipe } from './gesture.js';
 import { startFrameMode } from './frame.js';
-import { initMiniPlayer, dock, undock, closeMini, isDocked } from './miniplayer.js';
+import { initMiniPlayer, dock, undock, closeMini, isDocked, prewarmBrowse } from './miniplayer.js';
 
 function inFrame() {
   try { return window.top !== window; } catch { return true; }
@@ -64,6 +64,8 @@ async function onWatchPage(config) {
     return d && d.video_id === id;
   }, 10000, 250);
   if (ready && currentVideoId() === id) safe('mediasession', () => setupMediaSession(video, id));
+  // Wait until the video has a head start before loading the browse frame alongside it.
+  if (config.miniPlayer) setTimeout(() => safe('prewarm', prewarmBrowse), 4000);
 }
 
 function run() {
