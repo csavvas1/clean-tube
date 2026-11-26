@@ -1,9 +1,11 @@
 import { el, addStyle, findVideo, player, currentVideoId } from './util.js';
 import { watchHrefFrom } from './frame.js';
-import { attachSwipe } from './gesture.js';
+import { attachSwipe, shouldComplete, rectTransform } from './gesture.js';
 
 const BAR_H = '90px';
 const INSET = 'env(safe-area-inset-bottom, 0px)';
+const ANIM_MS = 260;
+const EASE = 'cubic-bezier(.2,.8,.2,1)';
 
 export const DOCK_CSS = `
 html.ct-docked, html.ct-docked body { overflow: hidden !important; }
@@ -42,6 +44,13 @@ html.ct-docked #ct-browse { visibility: visible; pointer-events: auto; }
   flex: 1; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   cursor: pointer; -webkit-tap-highlight-color: transparent;
 }
+#ct-inset-probe {
+  position: fixed; left: 0; bottom: ${INSET}; width: 0; height: 0; visibility: hidden; pointer-events: none;
+}
+html.ct-dragging #player-container-id { z-index: 10000 !important; transform-origin: 0 0 !important; will-change: transform; }
+html.ct-dragging #ct-browse { visibility: visible; opacity: var(--ct-o, 1); }
+html.ct-dragging #ct-dockbar { opacity: var(--ct-o, 1); }
+html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity ${ANIM_MS}ms; }
 #ct-dockbar button {
   width: 44px; height: 44px; border: 0; background: transparent; color: #fff; font-size: 20px;
   cursor: pointer; -webkit-tap-highlight-color: transparent;
@@ -50,6 +59,8 @@ html.ct-docked #ct-browse { visibility: visible; pointer-events: auto; }
 
 let inited = false;
 let dockBar = null;
+let fullRect = null;
+let gest = null;
 
 export function isDocked() {
   return document.documentElement.classList.contains('ct-docked');
@@ -85,18 +96,18 @@ function buildBar() {
   const title = el('div', { id: 'ct-dock-title' });
   const play = el('button', { id: 'ct-dock-play', type: 'button', 'aria-label': 'Play/pause' });
   const close = el('button', { id: 'ct-dock-close', type: 'button', 'aria-label': 'Close mini player' }, '✕');
-  title.addEventListener('click', () => undock());
+  title.addEventListener('click', () => animateUndock());
   play.addEventListener('click', (e) => { e.stopPropagation(); togglePlay(); syncBar(); });
   close.addEventListener('click', (e) => { e.stopPropagation(); closeMini(); });
   bar.append(title, play, close);
-  attachSwipe(bar, { onSide: closeMini });
+  attachDockGestures(bar);
   return bar;
 }
 
 function ensureTapLayer(host) {
   if (host.querySelector('#ct-dock-tap')) return;
   const tap = el('div', { id: 'ct-dock-tap' });
-  tap.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); undock(); });
+  tap.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); animateUndock(); });
   host.appendChild(tap);
 }
 
@@ -131,6 +142,114 @@ export function closeMini() {
   const v = findVideo();
   if (v) v.pause();
   undock();
+}
+
+function hostEl() {
+  return document.getElementById('player-container-id');
+}
+
+function rectOf(n) {
+  const r = n.getBoundingClientRect();
+  return { left: r.left, top: r.top, width: r.width };
+}
+
+function miniRect() {
+  let probe = document.getElementById('ct-inset-probe');
+  if (!probe) {
+    probe = el('div', { id: 'ct-inset-probe' });
+    document.body.appendChild(probe);
+  }
+  return { left: 0, top: probe.getBoundingClientRect().top - 90, width: 160 };
+}
+
+function paint(g, p) {
+  g.p = p;
+  g.host.style.setProperty('transform', rectTransform(g.from, g.to, p), 'important');
+  document.documentElement.style.setProperty('--ct-o', String(g.mode === 'dock' ? p : 1 - p));
+}
+
+// The player is moved with a transform that tracks the finger; the real dock/undock layout swap
+// happens only once the animation lands exactly on the target rect, so the swap is invisible.
+function beginGesture(mode) {
+  const host = hostEl();
+  if (gest || !host || !currentVideoId() || !findVideo()) return false;
+  if (mode === 'dock' ? isDocked() : !isDocked()) return false;
+  host.style.removeProperty('transform');
+  host.style.removeProperty('transition');
+  let from;
+  let to;
+  if (mode === 'dock') {
+    fullRect = rectOf(host);
+    from = fullRect;
+    to = miniRect();
+    ensureTapLayer(host);
+    if (!dockBar) dockBar = buildBar();
+    document.body.appendChild(dockBar);
+    syncBar();
+    prewarmBrowse();
+  } else {
+    from = rectOf(host);
+    to = fullRect || { left: 0, top: 0, width: window.innerWidth };
+  }
+  gest = { host, mode, from, to, span: Math.max(1, Math.abs(to.top - from.top)), p: 0, next: 0, raf: 0 };
+  document.documentElement.classList.add('ct-dragging');
+  paint(gest, 0);
+  return true;
+}
+
+function moveGesture(d) {
+  const g = gest;
+  if (!g) return;
+  g.next = Math.min(1, d / g.span);
+  if (!g.raf) g.raf = requestAnimationFrame(() => { g.raf = 0; if (gest === g) paint(g, g.next); });
+}
+
+function settle(g, complete) {
+  if (g.raf) { cancelAnimationFrame(g.raf); g.raf = 0; }
+  const html = document.documentElement;
+  void g.host.offsetWidth;
+  html.classList.add('ct-settling');
+  g.host.style.setProperty('transition', `transform ${ANIM_MS}ms ${EASE}`, 'important');
+  paint(g, complete ? 1 : 0);
+  setTimeout(() => {
+    if (g.mode === 'dock') {
+      if (complete) dock();
+      else if (dockBar) dockBar.remove();
+    } else if (complete) {
+      undock();
+    }
+    g.host.style.removeProperty('transform');
+    g.host.style.removeProperty('transition');
+    html.classList.remove('ct-dragging', 'ct-settling');
+    html.style.removeProperty('--ct-o');
+    gest = null;
+  }, ANIM_MS + 20);
+}
+
+function endGesture(d, v) {
+  if (gest) settle(gest, shouldComplete(Math.min(1, d / gest.span), v));
+}
+
+export function animateDock() {
+  if (beginGesture('dock')) settle(gest, true);
+}
+
+export function animateUndock() {
+  if (beginGesture('undock')) settle(gest, true);
+  else if (!gest && isDocked()) undock();
+}
+
+// Full player: drag down to dock. Mini player (video or bar): drag up to expand, swipe sideways to close.
+export function attachDockGestures(target) {
+  attachSwipe(target, {
+    onSide: () => { if (isDocked() && !gest) closeMini(); },
+    drag: {
+      dir: () => (gest ? null : isDocked() ? 'up' : 'down'),
+      start: (dir) => beginGesture(dir === 'down' ? 'dock' : 'undock'),
+      move: moveGesture,
+      end: endGesture,
+    },
+  });
 }
 
 function openWatch(href) {

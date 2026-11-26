@@ -161,18 +161,37 @@ DOCKED = "() => document.documentElement.classList.contains('ct-docked')"
 SAME_VIDEO = "() => { const v = document.querySelector('#player-container-id video'); return !!v && v.__ctMark === 42; }"
 
 
+DRAG = """(dy) => {
+  const host = document.getElementById('player-container-id');
+  const r = host.getBoundingClientRect();
+  const x = r.left + r.width / 2, y0 = r.top + r.height / 2;
+  const mk = (y) => new Touch({ identifier: 1, target: host, clientX: x, clientY: y });
+  const fire = (type, y, touching) => host.dispatchEvent(new TouchEvent(type, {
+    touches: touching ? [mk(y)] : [], changedTouches: [mk(y)], bubbles: true, cancelable: true }));
+  fire('touchstart', y0, true);
+  fire('touchmove', y0 + dy / 2, true);
+  return new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => {
+    const t = host.style.transform;
+    fire('touchend', y0 + dy, false);
+    res(t);
+  })));
+}"""
+
+
+def drag(page, dy):
+    try:
+        return page.evaluate(DRAG, dy)
+    except Exception:
+        return None
+
+
 def run_dock_checks(page):
     if not safe_eval(page, "() => !!document.getElementById('ct-dock-btn')", False):
         record("(f) mini player", None, "(disabled in config)")
         return
     safe_eval(page, "() => { document.querySelector('#player-container-id video').__ctMark = 42; }")
-    safe_eval(page, """() => {
-      const host = document.getElementById('player-container-id');
-      const mk = (y) => new Touch({ identifier: 1, target: host, clientX: 150, clientY: y });
-      host.dispatchEvent(new TouchEvent('touchstart', { touches: [mk(100)], changedTouches: [mk(100)], bubbles: true }));
-      host.dispatchEvent(new TouchEvent('touchmove', { touches: [mk(180)], changedTouches: [mk(180)], bubbles: true }));
-      host.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [mk(260)], bubbles: true }));
-    }""")
+    t_down = drag(page, 160)
+    record("(f0) player follows finger during drag", bool(re.search(r"translate3d\(0px, [1-9]", t_down or "")), t_down or "")
     swiped = wait_true(page, DOCKED, 2)
     if not swiped:
         page.click("#ct-dock-btn")
@@ -180,6 +199,16 @@ def run_dock_checks(page):
     record("(f1) docks" + ("" if swiped else " (via button; swipe did not)"), docked)
     if not docked:
         return
+
+    drag(page, -160)
+    expanded = wait_true(page, "() => !document.documentElement.classList.contains('ct-docked')", 2)
+    record("(f4) swipe up on mini player expands", expanded and safe_eval(page, SAME_VIDEO, False))
+    if expanded:
+        page.click("#ct-dock-btn")
+        if not wait_true(page, DOCKED, 3):
+            record("(f4b) re-dock via button", False)
+            return
+        time.sleep(0.5)
 
     frame = page.query_selector("#ct-browse").content_frame()
     for q in ["music", "news", "cooking"]:

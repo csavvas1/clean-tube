@@ -1,6 +1,10 @@
 const MIN = 80;
 const RATIO = 1.5;
 const MAX_MS = 800;
+const SLOP = 8;
+const COMPLETE_P = 0.3;
+const FLICK_V = 0.4;
+const STALE_MS = 100;
 
 export function classifySwipe(dx, dy, ms) {
   if (ms > MAX_MS) return null;
@@ -11,44 +15,104 @@ export function classifySwipe(dx, dy, ms) {
   return null;
 }
 
+// p = fraction of the way travelled, v = finger speed in the drag direction (px/ms).
+export function shouldComplete(p, v) {
+  if (v <= -FLICK_V) return false;
+  return p >= COMPLETE_P || (p > 0.05 && v >= FLICK_V);
+}
+
+const round = (n) => Math.round(n * 1000) / 1000;
+
+// Transform for an element laid out at `at` (transform-origin top left) to appear p of the way to `to`.
+export function rectTransform(at, to, p) {
+  const x = round((to.left - at.left) * p);
+  const y = round((to.top - at.top) * p);
+  const s = round(1 + (to.width / at.width - 1) * p);
+  return `translate3d(${x}px, ${y}px, 0) scale(${s})`;
+}
+
 const handlers = new WeakMap();
 
-export function attachSwipe(target, { onDown, onSide } = {}) {
+// drag: { dir() -> 'down'|'up'|null, start(dir) -> false to refuse, move(d), end(d, v) }; d is px in dir, >= 0.
+export function attachSwipe(target, { onDown, onSide, drag } = {}) {
   if (!target) return;
   const had = handlers.has(target);
-  handlers.set(target, { onDown, onSide });
+  handlers.set(target, { onDown, onSide, drag });
   if (had) return;
 
   let start = null;
+  let active = null;
+  let last = null;
+  let prev = null;
+
+  const cancel = () => {
+    const h = active;
+    start = null;
+    active = null;
+    if (h) h.drag.end(0, 0);
+  };
+
   target.addEventListener('touchstart', (e) => {
+    active = null;
     start = e.touches && e.touches.length === 1
-      ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() }
+      ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), axis: null }
       : null;
+    last = prev = start && { y: start.y, t: start.t };
   }, { passive: true });
 
-  // Non-passive so a downward drag on the player doesn't also scroll or pull-to-refresh the page.
+  // Non-passive so a drag on the player doesn't also scroll or pull-to-refresh the page.
   target.addEventListener('touchmove', (e) => {
     if (!start) return;
-    if (!e.touches || e.touches.length !== 1) { start = null; return; }
+    if (!e.touches || e.touches.length !== 1) { cancel(); return; }
     const dx = e.touches[0].clientX - start.x;
     const dy = e.touches[0].clientY - start.y;
+    prev = last;
+    last = { y: e.touches[0].clientY, t: Date.now() };
+
+    if (!start.axis && Math.max(Math.abs(dx), Math.abs(dy)) >= SLOP) {
+      start.axis = Math.abs(dy) >= Math.abs(dx) ? 'y' : 'x';
+      const h = handlers.get(target) || {};
+      const dir = start.axis === 'y' && h.drag ? h.drag.dir() : null;
+      const sign = dir === 'down' ? 1 : dir === 'up' ? -1 : 0;
+      if (sign && sign * dy > 0 && h.drag.start(dir) !== false) active = { drag: h.drag, sign };
+    }
+
+    if (active) {
+      if (e.cancelable) e.preventDefault();
+      active.drag.move(Math.max(0, active.sign * dy));
+      return;
+    }
     // Safari commits to scrolling on the first move, so cancel from the first downward pixel.
     if (dy > 0 && dy >= Math.abs(dx) && e.cancelable) e.preventDefault();
   }, { passive: false });
+
+  target.addEventListener('touchcancel', cancel, { passive: true });
 
   // A second finger landing outside the player never reaches the target's listeners.
   const doc = target.ownerDocument;
   if (doc) {
     doc.addEventListener('touchstart', (e) => {
-      if (e.touches && e.touches.length > 1) start = null;
+      if (e.touches && e.touches.length > 1 && start) cancel();
     }, { passive: true, capture: true });
   }
 
   target.addEventListener('touchend', (e) => {
     const s = start;
+    const a = active;
     start = null;
+    active = null;
     const end = e.changedTouches && e.changedTouches[0];
-    if (!s || !end || (e.touches && e.touches.length > 0)) return;
+    if (!s || !end || (e.touches && e.touches.length > 0)) {
+      if (a) a.drag.end(0, 0);
+      return;
+    }
+    if (a) {
+      const now = Date.now();
+      const fresh = last && prev && now - last.t < STALE_MS;
+      const v = fresh ? (a.sign * (last.y - prev.y)) / Math.max(1, last.t - prev.t) : 0;
+      a.drag.end(Math.max(0, a.sign * (end.clientY - s.y)), v);
+      return;
+    }
     const kind = classifySwipe(end.clientX - s.x, end.clientY - s.y, Date.now() - s.t);
     const h = handlers.get(target) || {};
     if (kind === 'down' && h.onDown) h.onDown();

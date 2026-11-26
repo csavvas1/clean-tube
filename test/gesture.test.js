@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifySwipe, attachSwipe } from '../src/gesture.js';
+import { classifySwipe, attachSwipe, shouldComplete, rectTransform } from '../src/gesture.js';
 
 test('classifySwipe: down', () => {
   assert.equal(classifySwipe(0, 120, 200), 'down');
@@ -107,4 +107,116 @@ test('attachSwipe: second call swaps handlers without adding listeners', () => {
   t.fire('touchstart', { touches: [touch(0, 0)] });
   t.fire('touchend', { changedTouches: [touch(0, 200)] });
   assert.deepEqual(calls, ['new']);
+});
+
+test('shouldComplete: far enough or flicked fast enough', () => {
+  assert.equal(shouldComplete(0.35, 0), true);
+  assert.equal(shouldComplete(0.1, 0.6), true);
+  assert.equal(shouldComplete(0.1, 0.1), false);
+  assert.equal(shouldComplete(0.02, 1), false);
+  assert.equal(shouldComplete(0.5, -1), false);
+});
+
+test('rectTransform interpolates position and uniform scale from top-left', () => {
+  const full = { left: 0, top: 48, width: 400 };
+  const mini = { left: 0, top: 548, width: 160 };
+  assert.equal(rectTransform(full, mini, 0), 'translate3d(0px, 0px, 0) scale(1)');
+  assert.equal(rectTransform(full, mini, 1), 'translate3d(0px, 500px, 0) scale(0.4)');
+  assert.equal(rectTransform(full, mini, 0.5), 'translate3d(0px, 250px, 0) scale(0.7)');
+  assert.equal(rectTransform(mini, full, 1), 'translate3d(0px, -500px, 0) scale(2.5)');
+});
+
+function dragSpy(dir = 'down', startResult) {
+  const log = [];
+  return {
+    log,
+    drag: {
+      dir: () => dir,
+      start: (d) => { log.push(['start', d]); return startResult; },
+      move: (d) => log.push(['move', d]),
+      end: (d, v) => log.push(['end', d, v > 0]),
+    },
+  };
+}
+const mv = (x, y) => ({ touches: [touch(x, y)], cancelable: true, preventDefault() {} });
+
+test('attachSwipe drag: follows a downward drag and reports end distance + velocity', () => {
+  const t = fakeTarget();
+  const calls = [];
+  const { log, drag } = dragSpy('down');
+  attachSwipe(t, { onDown: () => calls.push('down'), drag });
+  t.fire('touchstart', { touches: [touch(100, 100)] });
+  t.fire('touchmove', mv(100, 104));
+  assert.deepEqual(log, []);
+  t.fire('touchmove', mv(101, 120));
+  t.fire('touchmove', mv(101, 180));
+  t.fire('touchend', { changedTouches: [touch(101, 200)], touches: [] });
+  assert.deepEqual(log, [['start', 'down'], ['move', 20], ['move', 80], ['end', 100, true]]);
+  assert.deepEqual(calls, []);
+});
+
+test('attachSwipe drag: upward drag when dir is up, distance stays positive', () => {
+  const t = fakeTarget();
+  const { log, drag } = dragSpy('up');
+  attachSwipe(t, { drag });
+  t.fire('touchstart', { touches: [touch(50, 500)] });
+  t.fire('touchmove', mv(50, 480));
+  t.fire('touchmove', mv(50, 520));
+  t.fire('touchend', { changedTouches: [touch(50, 400)], touches: [] });
+  assert.deepEqual(log.slice(0, 3), [['start', 'up'], ['move', 20], ['move', 0]]);
+  assert.equal(log[3][0], 'end');
+  assert.equal(log[3][1], 100);
+});
+
+test('attachSwipe drag: wrong direction, null dir or refused start fall back to swipes', () => {
+  for (const [dir, res] of [['up', undefined], [null, undefined], ['down', false]]) {
+    const t = fakeTarget();
+    const calls = [];
+    const { log, drag } = dragSpy(dir, res);
+    attachSwipe(t, { onDown: () => calls.push('down'), drag });
+    t.fire('touchstart', { touches: [touch(100, 100)] });
+    t.fire('touchmove', mv(100, 150));
+    t.fire('touchend', { changedTouches: [touch(100, 260)], touches: [] });
+    assert.deepEqual(log.filter((l) => l[0] !== 'start'), [], String(dir));
+    assert.deepEqual(calls, ['down'], String(dir));
+  }
+});
+
+test('attachSwipe drag: horizontal drags never start a drag, side swipe still fires', () => {
+  const t = fakeTarget();
+  const calls = [];
+  const { log, drag } = dragSpy('down');
+  attachSwipe(t, { onSide: () => calls.push('side'), drag });
+  t.fire('touchstart', { touches: [touch(100, 100)] });
+  t.fire('touchmove', mv(130, 105));
+  t.fire('touchmove', mv(160, 140));
+  t.fire('touchend', { changedTouches: [touch(260, 110)], touches: [] });
+  assert.deepEqual(log, []);
+  assert.deepEqual(calls, ['side']);
+});
+
+test('attachSwipe drag: second finger or touchcancel cancels with distance 0', () => {
+  for (const finish of ['finger', 'cancel']) {
+    const t = fakeTarget();
+    const { log, drag } = dragSpy('down');
+    attachSwipe(t, { drag });
+    t.fire('touchstart', { touches: [touch(100, 100)] });
+    t.fire('touchmove', mv(100, 150));
+    if (finish === 'finger') t.fire('touchmove', { touches: [touch(100, 160), touch(300, 300)], cancelable: true, preventDefault() {} });
+    else t.fire('touchcancel', {});
+    t.fire('touchend', { changedTouches: [touch(100, 260)], touches: [] });
+    assert.deepEqual(log, [['start', 'down'], ['move', 50], ['end', 0, false]], finish);
+  }
+});
+
+test('attachSwipe drag: every move of an active drag cancels native handling', () => {
+  const t = fakeTarget();
+  const { drag } = dragSpy('up');
+  attachSwipe(t, { drag });
+  let prevented = 0;
+  const pm = (x, y) => ({ touches: [touch(x, y)], cancelable: true, preventDefault: () => { prevented++; } });
+  t.fire('touchstart', { touches: [touch(100, 500)] });
+  t.fire('touchmove', pm(100, 470));
+  t.fire('touchmove', pm(100, 400));
+  assert.equal(prevented, 2);
 });

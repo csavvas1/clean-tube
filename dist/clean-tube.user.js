@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean Tube
 // @namespace    https://github.com/csavvas1/clean-tube
-// @version      1.1.0
+// @version      1.2.0
 // @description  Ad-free, app-like m.youtube.com for iPhone Safari
 // @match        *://m.youtube.com/*
 // @run-at       document-start
@@ -452,6 +452,7 @@ var CT_CONFIG = {
   }
 
   // src/ui.js
+  var APP_LINK = 'a[href^="vnd.youtube"]';
   var HIDE = [
     "ytm-mealbar-promo-renderer",
     "ytm-statement-banner-renderer",
@@ -466,11 +467,20 @@ var CT_CONFIG = {
     ".ytp-ad-overlay-container",
     ".ad-container",
     ".upsell-dialog-renderer",
-    "ytm-upsell-dialog-renderer"
+    "ytm-upsell-dialog-renderer",
+    APP_LINK,
+    `ytm-button-renderer:has(> ${APP_LINK})`,
+    `ytm-bottom-sheet-renderer:has(${APP_LINK})`,
+    `bottom-sheet-container:has(${APP_LINK})`
   ];
   var UI_CSS = `
 ${HIDE.join(",\n")} { display: none !important; }
-html { touch-action: manipulation; }
+html { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; }
+html, body {
+  overscroll-behavior: none; -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+}
+input, textarea, [contenteditable] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 #player-container-id { touch-action: none; }
 #ct-buttons { position: absolute; top: 8px; left: 8px; z-index: 60; display: flex; gap: 6px; }
 #ct-pip, #ct-dock-btn {
@@ -490,61 +500,40 @@ ytm-compact-video-renderer:has(a[href^="/shorts"]) { display: none !important; }
   function buildCss(config) {
     return config && config.hideShorts ? UI_CSS + SHORTS_CSS : UI_CSS;
   }
+  function isAppBanner(node) {
+    return !!node && node.nodeName === "META" && /^apple-itunes-app$/i.test(node.getAttribute("name") || "");
+  }
+  function lockViewport(content) {
+    const parts = String(content || "").split(",").map((s) => s.trim()).filter((s) => s && !/^(maximum-scale|user-scalable)\s*=/i.test(s));
+    return [...parts, "maximum-scale=1", "user-scalable=no"].join(", ");
+  }
+  function blockAppPrompts(doc) {
+    const strip = (root) => root.querySelectorAll('meta[name="apple-itunes-app" i]').forEach((m) => m.remove());
+    strip(doc);
+    const mo = new MutationObserver((recs) => {
+      for (const r of recs) for (const n of r.addedNodes) if (isAppBanner(n)) n.remove();
+    });
+    mo.observe(doc.documentElement || doc, { childList: true, subtree: true });
+    doc.addEventListener("DOMContentLoaded", () => {
+      mo.disconnect();
+      strip(doc);
+      if (doc.head) mo.observe(doc.head, { childList: true });
+    }, { once: true });
+    doc.addEventListener("click", (e) => {
+      const a = e.target && typeof e.target.closest === "function" ? e.target.closest(APP_LINK) : null;
+      if (a) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    }, true);
+  }
   function installUi(config) {
     addStyle(buildCss(config), "ct-ui");
+    const vp = document.querySelector('meta[name="viewport"]');
+    if (vp) vp.setAttribute("content", lockViewport(vp.getAttribute("content")));
     for (const t of ["gesturestart", "gesturechange"]) {
       document.addEventListener(t, (e) => e.preventDefault(), { passive: false });
     }
-  }
-
-  // src/gesture.js
-  var MIN = 80;
-  var RATIO = 1.5;
-  var MAX_MS = 800;
-  function classifySwipe(dx, dy, ms) {
-    if (ms > MAX_MS) return null;
-    const ax = Math.abs(dx);
-    const ay = Math.abs(dy);
-    if (dy >= MIN && ay > RATIO * ax) return "down";
-    if (ax >= MIN && ax > RATIO * ay) return "side";
-    return null;
-  }
-  var handlers = /* @__PURE__ */ new WeakMap();
-  function attachSwipe(target, { onDown, onSide } = {}) {
-    if (!target) return;
-    const had = handlers.has(target);
-    handlers.set(target, { onDown, onSide });
-    if (had) return;
-    let start = null;
-    target.addEventListener("touchstart", (e) => {
-      start = e.touches && e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() } : null;
-    }, { passive: true });
-    target.addEventListener("touchmove", (e) => {
-      if (!start) return;
-      if (!e.touches || e.touches.length !== 1) {
-        start = null;
-        return;
-      }
-      const dx = e.touches[0].clientX - start.x;
-      const dy = e.touches[0].clientY - start.y;
-      if (dy > 0 && dy >= Math.abs(dx) && e.cancelable) e.preventDefault();
-    }, { passive: false });
-    const doc = target.ownerDocument;
-    if (doc) {
-      doc.addEventListener("touchstart", (e) => {
-        if (e.touches && e.touches.length > 1) start = null;
-      }, { passive: true, capture: true });
-    }
-    target.addEventListener("touchend", (e) => {
-      const s = start;
-      start = null;
-      const end = e.changedTouches && e.changedTouches[0];
-      if (!s || !end || e.touches && e.touches.length > 0) return;
-      const kind = classifySwipe(end.clientX - s.x, end.clientY - s.y, Date.now() - s.t);
-      const h = handlers.get(target) || {};
-      if (kind === "down" && h.onDown) h.onDown();
-      else if (kind === "side" && h.onSide) h.onSide();
-    }, { passive: true });
   }
 
   // src/frame.js
@@ -587,9 +576,114 @@ ytm-compact-video-renderer:has(a[href^="/shorts"]) { display: none !important; }
     }
   }
 
+  // src/gesture.js
+  var MIN = 80;
+  var RATIO = 1.5;
+  var MAX_MS = 800;
+  var SLOP = 8;
+  var COMPLETE_P = 0.3;
+  var FLICK_V = 0.4;
+  var STALE_MS = 100;
+  function classifySwipe(dx, dy, ms) {
+    if (ms > MAX_MS) return null;
+    const ax = Math.abs(dx);
+    const ay = Math.abs(dy);
+    if (dy >= MIN && ay > RATIO * ax) return "down";
+    if (ax >= MIN && ax > RATIO * ay) return "side";
+    return null;
+  }
+  function shouldComplete(p, v) {
+    if (v <= -FLICK_V) return false;
+    return p >= COMPLETE_P || p > 0.05 && v >= FLICK_V;
+  }
+  var round = (n) => Math.round(n * 1e3) / 1e3;
+  function rectTransform(at, to, p) {
+    const x = round((to.left - at.left) * p);
+    const y = round((to.top - at.top) * p);
+    const s = round(1 + (to.width / at.width - 1) * p);
+    return `translate3d(${x}px, ${y}px, 0) scale(${s})`;
+  }
+  var handlers = /* @__PURE__ */ new WeakMap();
+  function attachSwipe(target, { onDown, onSide, drag } = {}) {
+    if (!target) return;
+    const had = handlers.has(target);
+    handlers.set(target, { onDown, onSide, drag });
+    if (had) return;
+    let start = null;
+    let active = null;
+    let last = null;
+    let prev = null;
+    const cancel = () => {
+      const h = active;
+      start = null;
+      active = null;
+      if (h) h.drag.end(0, 0);
+    };
+    target.addEventListener("touchstart", (e) => {
+      active = null;
+      start = e.touches && e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), axis: null } : null;
+      last = prev = start && { y: start.y, t: start.t };
+    }, { passive: true });
+    target.addEventListener("touchmove", (e) => {
+      if (!start) return;
+      if (!e.touches || e.touches.length !== 1) {
+        cancel();
+        return;
+      }
+      const dx = e.touches[0].clientX - start.x;
+      const dy = e.touches[0].clientY - start.y;
+      prev = last;
+      last = { y: e.touches[0].clientY, t: Date.now() };
+      if (!start.axis && Math.max(Math.abs(dx), Math.abs(dy)) >= SLOP) {
+        start.axis = Math.abs(dy) >= Math.abs(dx) ? "y" : "x";
+        const h = handlers.get(target) || {};
+        const dir = start.axis === "y" && h.drag ? h.drag.dir() : null;
+        const sign = dir === "down" ? 1 : dir === "up" ? -1 : 0;
+        if (sign && sign * dy > 0 && h.drag.start(dir) !== false) active = { drag: h.drag, sign };
+      }
+      if (active) {
+        if (e.cancelable) e.preventDefault();
+        active.drag.move(Math.max(0, active.sign * dy));
+        return;
+      }
+      if (dy > 0 && dy >= Math.abs(dx) && e.cancelable) e.preventDefault();
+    }, { passive: false });
+    target.addEventListener("touchcancel", cancel, { passive: true });
+    const doc = target.ownerDocument;
+    if (doc) {
+      doc.addEventListener("touchstart", (e) => {
+        if (e.touches && e.touches.length > 1 && start) cancel();
+      }, { passive: true, capture: true });
+    }
+    target.addEventListener("touchend", (e) => {
+      const s = start;
+      const a = active;
+      start = null;
+      active = null;
+      const end = e.changedTouches && e.changedTouches[0];
+      if (!s || !end || e.touches && e.touches.length > 0) {
+        if (a) a.drag.end(0, 0);
+        return;
+      }
+      if (a) {
+        const now = Date.now();
+        const fresh = last && prev && now - last.t < STALE_MS;
+        const v = fresh ? a.sign * (last.y - prev.y) / Math.max(1, last.t - prev.t) : 0;
+        a.drag.end(Math.max(0, a.sign * (end.clientY - s.y)), v);
+        return;
+      }
+      const kind = classifySwipe(end.clientX - s.x, end.clientY - s.y, Date.now() - s.t);
+      const h = handlers.get(target) || {};
+      if (kind === "down" && h.onDown) h.onDown();
+      else if (kind === "side" && h.onSide) h.onSide();
+    }, { passive: true });
+  }
+
   // src/miniplayer.js
   var BAR_H = "90px";
   var INSET = "env(safe-area-inset-bottom, 0px)";
+  var ANIM_MS = 260;
+  var EASE = "cubic-bezier(.2,.8,.2,1)";
   var DOCK_CSS = `
 html.ct-docked, html.ct-docked body { overflow: hidden !important; }
 html.ct-docked #player-container-id {
@@ -627,6 +721,13 @@ html.ct-docked #ct-browse { visibility: visible; pointer-events: auto; }
   flex: 1; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   cursor: pointer; -webkit-tap-highlight-color: transparent;
 }
+#ct-inset-probe {
+  position: fixed; left: 0; bottom: ${INSET}; width: 0; height: 0; visibility: hidden; pointer-events: none;
+}
+html.ct-dragging #player-container-id { z-index: 10000 !important; transform-origin: 0 0 !important; will-change: transform; }
+html.ct-dragging #ct-browse { visibility: visible; opacity: var(--ct-o, 1); }
+html.ct-dragging #ct-dockbar { opacity: var(--ct-o, 1); }
+html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity ${ANIM_MS}ms; }
 #ct-dockbar button {
   width: 44px; height: 44px; border: 0; background: transparent; color: #fff; font-size: 20px;
   cursor: pointer; -webkit-tap-highlight-color: transparent;
@@ -634,6 +735,8 @@ html.ct-docked #ct-browse { visibility: visible; pointer-events: auto; }
 `;
   var inited = false;
   var dockBar = null;
+  var fullRect = null;
+  var gest = null;
   function isDocked() {
     return document.documentElement.classList.contains("ct-docked");
   }
@@ -667,7 +770,7 @@ html.ct-docked #ct-browse { visibility: visible; pointer-events: auto; }
     const title = el("div", { id: "ct-dock-title" });
     const play = el("button", { id: "ct-dock-play", type: "button", "aria-label": "Play/pause" });
     const close = el("button", { id: "ct-dock-close", type: "button", "aria-label": "Close mini player" }, "\u2715");
-    title.addEventListener("click", () => undock());
+    title.addEventListener("click", () => animateUndock());
     play.addEventListener("click", (e) => {
       e.stopPropagation();
       togglePlay();
@@ -678,7 +781,7 @@ html.ct-docked #ct-browse { visibility: visible; pointer-events: auto; }
       closeMini();
     });
     bar.append(title, play, close);
-    attachSwipe(bar, { onSide: closeMini });
+    attachDockGestures(bar);
     return bar;
   }
   function ensureTapLayer(host) {
@@ -687,7 +790,7 @@ html.ct-docked #ct-browse { visibility: visible; pointer-events: auto; }
     tap.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      undock();
+      animateUndock();
     });
     host.appendChild(tap);
   }
@@ -717,6 +820,108 @@ html.ct-docked #ct-browse { visibility: visible; pointer-events: auto; }
     const v = findVideo();
     if (v) v.pause();
     undock();
+  }
+  function hostEl() {
+    return document.getElementById("player-container-id");
+  }
+  function rectOf(n) {
+    const r = n.getBoundingClientRect();
+    return { left: r.left, top: r.top, width: r.width };
+  }
+  function miniRect() {
+    let probe = document.getElementById("ct-inset-probe");
+    if (!probe) {
+      probe = el("div", { id: "ct-inset-probe" });
+      document.body.appendChild(probe);
+    }
+    return { left: 0, top: probe.getBoundingClientRect().top - 90, width: 160 };
+  }
+  function paint(g, p) {
+    g.p = p;
+    g.host.style.setProperty("transform", rectTransform(g.from, g.to, p), "important");
+    document.documentElement.style.setProperty("--ct-o", String(g.mode === "dock" ? p : 1 - p));
+  }
+  function beginGesture(mode) {
+    const host = hostEl();
+    if (gest || !host || !currentVideoId() || !findVideo()) return false;
+    if (mode === "dock" ? isDocked() : !isDocked()) return false;
+    host.style.removeProperty("transform");
+    host.style.removeProperty("transition");
+    let from;
+    let to;
+    if (mode === "dock") {
+      fullRect = rectOf(host);
+      from = fullRect;
+      to = miniRect();
+      ensureTapLayer(host);
+      if (!dockBar) dockBar = buildBar();
+      document.body.appendChild(dockBar);
+      syncBar();
+      prewarmBrowse();
+    } else {
+      from = rectOf(host);
+      to = fullRect || { left: 0, top: 0, width: window.innerWidth };
+    }
+    gest = { host, mode, from, to, span: Math.max(1, Math.abs(to.top - from.top)), p: 0, next: 0, raf: 0 };
+    document.documentElement.classList.add("ct-dragging");
+    paint(gest, 0);
+    return true;
+  }
+  function moveGesture(d) {
+    const g = gest;
+    if (!g) return;
+    g.next = Math.min(1, d / g.span);
+    if (!g.raf) g.raf = requestAnimationFrame(() => {
+      g.raf = 0;
+      if (gest === g) paint(g, g.next);
+    });
+  }
+  function settle(g, complete) {
+    if (g.raf) {
+      cancelAnimationFrame(g.raf);
+      g.raf = 0;
+    }
+    const html = document.documentElement;
+    void g.host.offsetWidth;
+    html.classList.add("ct-settling");
+    g.host.style.setProperty("transition", `transform ${ANIM_MS}ms ${EASE}`, "important");
+    paint(g, complete ? 1 : 0);
+    setTimeout(() => {
+      if (g.mode === "dock") {
+        if (complete) dock();
+        else if (dockBar) dockBar.remove();
+      } else if (complete) {
+        undock();
+      }
+      g.host.style.removeProperty("transform");
+      g.host.style.removeProperty("transition");
+      html.classList.remove("ct-dragging", "ct-settling");
+      html.style.removeProperty("--ct-o");
+      gest = null;
+    }, ANIM_MS + 20);
+  }
+  function endGesture(d, v) {
+    if (gest) settle(gest, shouldComplete(Math.min(1, d / gest.span), v));
+  }
+  function animateDock() {
+    if (beginGesture("dock")) settle(gest, true);
+  }
+  function animateUndock() {
+    if (beginGesture("undock")) settle(gest, true);
+    else if (!gest && isDocked()) undock();
+  }
+  function attachDockGestures(target) {
+    attachSwipe(target, {
+      onSide: () => {
+        if (isDocked() && !gest) closeMini();
+      },
+      drag: {
+        dir: () => gest ? null : isDocked() ? "up" : "down",
+        start: (dir) => beginGesture(dir === "down" ? "dock" : "undock"),
+        move: moveGesture,
+        end: endGesture
+      }
+    });
   }
   function openWatch(href) {
     const want = new URL(href, location.origin).searchParams.get("v");
@@ -780,16 +985,9 @@ html.ct-docked #ct-browse { visibility: visible; pointer-events: auto; }
     const video = await waitFor(findVideo, 15e3, 250);
     if (!video || currentVideoId() !== id) return;
     safe("pip", () => enablePip(video, config.autoPip));
-    safe("buttons", () => installButtons({ getVideo: findVideo, onDock: dock, showDock: config.miniPlayer }));
+    safe("buttons", () => installButtons({ getVideo: findVideo, onDock: animateDock, showDock: config.miniPlayer }));
     if (config.miniPlayer) {
-      safe("swipe", () => attachSwipe(document.getElementById("player-container-id"), {
-        onDown: () => {
-          if (!isDocked()) dock();
-        },
-        onSide: () => {
-          if (isDocked()) closeMini();
-        }
-      }));
+      safe("swipe", () => attachDockGestures(document.getElementById("player-container-id")));
     }
     if (config.sponsorBlock) {
       safe("sponsorblock", () => attachSponsorBlock(video, id).catch(() => {
@@ -815,6 +1013,7 @@ html.ct-docked #ct-browse { visibility: visible; pointer-events: auto; }
     if (new URLSearchParams(location.search).get("cleantube") === "off") return;
     const config = loadConfig(typeof CT_CONFIG !== "undefined" ? CT_CONFIG : void 0);
     safe("hooks", () => installHooks(window));
+    safe("appprompts", () => blockAppPrompts(document));
     onReady(() => safe("ui", () => installUi(config)));
     if (inFrame()) {
       let ours = false;

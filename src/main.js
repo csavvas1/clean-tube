@@ -6,10 +6,9 @@ import { startAdSkip } from './adskip.js';
 import { enablePip, installButtons } from './pip.js';
 import { maxQuality } from './quality.js';
 import { attachSponsorBlock } from './sponsorblock.js';
-import { installUi } from './ui.js';
-import { attachSwipe } from './gesture.js';
+import { installUi, blockAppPrompts } from './ui.js';
 import { startFrameMode } from './frame.js';
-import { initMiniPlayer, dock, undock, closeMini, isDocked, prewarmBrowse } from './miniplayer.js';
+import { initMiniPlayer, animateDock, undock, isDocked, prewarmBrowse, attachDockGestures } from './miniplayer.js';
 
 function inFrame() {
   try { return window.top !== window; } catch { return true; }
@@ -44,12 +43,9 @@ async function onWatchPage(config) {
   if (!video || currentVideoId() !== id) return;
 
   safe('pip', () => enablePip(video, config.autoPip));
-  safe('buttons', () => installButtons({ getVideo: findVideo, onDock: dock, showDock: config.miniPlayer }));
+  safe('buttons', () => installButtons({ getVideo: findVideo, onDock: animateDock, showDock: config.miniPlayer }));
   if (config.miniPlayer) {
-    safe('swipe', () => attachSwipe(document.getElementById('player-container-id'), {
-      onDown: () => { if (!isDocked()) dock(); },
-      onSide: () => { if (isDocked()) closeMini(); },
-    }));
+    safe('swipe', () => attachDockGestures(document.getElementById('player-container-id')));
   }
   if (config.sponsorBlock) {
     safe('sponsorblock', () => attachSponsorBlock(video, id).catch(() => {}));
@@ -76,6 +72,7 @@ function run() {
   const config = loadConfig(typeof CT_CONFIG !== 'undefined' ? CT_CONFIG : undefined);
 
   safe('hooks', () => installHooks(window));
+  safe('appprompts', () => blockAppPrompts(document));
   onReady(() => safe('ui', () => installUi(config)));
 
   if (inFrame()) {
