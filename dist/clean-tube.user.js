@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean Tube
 // @namespace    https://github.com/csavvas1/clean-tube
-// @version      1.3.1
+// @version      1.3.2
 // @description  Ad-free, app-like m.youtube.com for iPhone Safari
 // @match        *://m.youtube.com/*
 // @run-at       document-start
@@ -167,6 +167,13 @@ var CT_CONFIG = {
       console.warn("[clean-tube] trap", name, e);
     }
   }
+  function lateAdVideo(win) {
+    const r = win.ytInitialPlayerResponse;
+    if (!r || typeof r !== "object") return null;
+    const id = r.videoDetails && r.videoDetails.videoId;
+    if (!id) return null;
+    return ["adPlacements", "adSlots", "playerAds"].some((k) => k in r) ? id : null;
+  }
   function installHooks(win) {
     const origParse = win.JSON.parse;
     win.JSON.parse = function parse(text, reviver) {
@@ -298,49 +305,6 @@ var CT_CONFIG = {
     });
   }
 
-  // src/adskip.js
-  var SKIP_SELECTORS = [
-    ".ytp-ad-skip-button",
-    ".ytp-ad-skip-button-modern",
-    ".ytp-skip-ad-button",
-    ".ytp-ad-skip-button-container button"
-  ].join(",");
-  var AD_RATE = 16;
-  var timer = null;
-  function startAdSkip() {
-    if (timer) return;
-    let saved = null;
-    const restore = () => {
-      if (!saved) return;
-      saved.el.muted = saved.muted;
-      try {
-        saved.el.playbackRate = saved.rate;
-      } catch (e) {
-      }
-      saved = null;
-    };
-    timer = setInterval(() => {
-      const p = player();
-      const v = findVideo();
-      if (saved && saved.el !== v) restore();
-      if (!p || !v) return;
-      if (p.classList.contains("ad-showing")) {
-        if (!saved) saved = { el: v, muted: v.muted, rate: v.playbackRate };
-        v.muted = true;
-        if (v.playbackRate !== AD_RATE) {
-          try {
-            v.playbackRate = AD_RATE;
-          } catch (e) {
-          }
-        }
-        const btn = p.querySelector(SKIP_SELECTORS);
-        if (btn) btn.click();
-      } else {
-        restore();
-      }
-    }, 300);
-  }
-
   // src/debug.js
   var KEY = "ct-debug";
   var MAX = 16;
@@ -371,7 +335,17 @@ var CT_CONFIG = {
     const cls = typeof n.className === "string" && n.className ? `.${n.className.trim().split(/\s+/)[0]}` : "";
     return `${n.tagName.toLowerCase()}${id}${cls}`;
   }
+  function showBadge(text) {
+    if (!document.body) return;
+    const b = document.createElement("div");
+    b.id = "ct-badge";
+    b.textContent = text;
+    b.style.cssText = "position:fixed;top:calc(env(safe-area-inset-top) + 6px);left:50%;transform:translateX(-50%);z-index:2147483647;pointer-events:none;background:rgba(0,0,0,.7);color:#fff;font:600 11px/1 -apple-system,system-ui,sans-serif;padding:5px 9px;border-radius:10px;";
+    document.body.appendChild(b);
+    setTimeout(() => b.remove(), 2500);
+  }
   function render() {
+    if (box && !box.isConnected) box = null;
     if (!box) {
       if (!document.body) return;
       box = document.createElement("div");
@@ -392,6 +366,12 @@ var CT_CONFIG = {
     } catch {
     }
   }
+  function flushDebug() {
+    if (lines.length) try {
+      render();
+    } catch {
+    }
+  }
   function installTouchProbe(doc) {
     if (!debugEnabled()) return;
     doc.addEventListener("touchstart", (e) => {
@@ -400,6 +380,59 @@ var CT_CONFIG = {
       dbg("doc-start", describe(t), host ? host.contains(t) ? "IN-player" : "OUT-player" : "NO-host", `n=${e.touches.length}`);
     }, { passive: true, capture: true });
     doc.addEventListener("touchcancel", () => dbg("doc-CANCEL"), { passive: true, capture: true });
+  }
+
+  // src/adskip.js
+  var SKIP_SELECTORS = [
+    ".ytp-ad-skip-button",
+    ".ytp-ad-skip-button-modern",
+    ".ytp-skip-ad-button",
+    ".ytp-ad-skip-button-container button"
+  ].join(",");
+  var AD_RATE = 16;
+  var timer = null;
+  function startAdSkip() {
+    if (timer) return;
+    let saved = null;
+    const restore = () => {
+      if (!saved) return;
+      saved.el.muted = saved.muted;
+      try {
+        saved.el.playbackRate = saved.rate;
+      } catch (e) {
+      }
+      saved = null;
+    };
+    timer = setInterval(() => {
+      const p = player();
+      const v = findVideo();
+      if (saved && saved.el !== v) restore();
+      if (!p || !v) return;
+      if (p.classList.contains("ad-showing")) {
+        if (!saved) {
+          saved = { el: v, muted: v.muted, rate: v.playbackRate };
+          dbg("ad-showing", `dur=${v.duration}`, `t=${v.currentTime}`);
+        }
+        v.muted = true;
+        if (v.playbackRate !== AD_RATE) {
+          try {
+            v.playbackRate = AD_RATE;
+          } catch (e) {
+          }
+          if (!saved.logged) {
+            saved.logged = true;
+            dbg("ad-rate", v.playbackRate);
+          }
+        }
+        const btn = p.querySelector(SKIP_SELECTORS);
+        if (btn) {
+          dbg("ad-skip-click");
+          btn.click();
+        }
+      } else {
+        restore();
+      }
+    }, 300);
   }
 
   // src/pip.js
@@ -1063,6 +1096,7 @@ html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity 
   }
 
   // src/main.js
+  var lateAd = null;
   function inFrame() {
     try {
       return window.top !== window;
@@ -1119,6 +1153,15 @@ html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity 
       const d = p && p.getVideoData ? p.getVideoData() : null;
       return d && d.video_id === id;
     }, 1e4, 250);
+    if (ready && currentVideoId() === id && lateAd === id) {
+      lateAd = null;
+      safe("late-reload", () => {
+        const p = player();
+        const t = p.getCurrentTime ? p.getCurrentTime() : 0;
+        dbg("late-reload", id, `t=${t}`);
+        p.loadVideoById({ videoId: id, startSeconds: p.classList.contains("ad-showing") ? 0 : t });
+      });
+    }
     if (ready && currentVideoId() === id) safe("mediasession", () => setupMediaSession(video, id));
     if (config.miniPlayer) setTimeout(() => safe("prewarm", prewarmBrowse), 4e3);
   }
@@ -1126,6 +1169,8 @@ html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity 
     if (location.hostname !== "m.youtube.com") return;
     if (new URLSearchParams(location.search).get("cleantube") === "off") return;
     const config = loadConfig(typeof CT_CONFIG !== "undefined" ? CT_CONFIG : void 0);
+    const late = document.readyState !== "loading" || !!window.ytInitialPlayerResponse;
+    if (!inFrame()) lateAd = safe("late", () => lateAdVideo(window)) || null;
     safe("hooks", () => installHooks(window));
     safe("appprompts", () => blockAppPrompts(document));
     onReady(() => safe("ui", () => installUi(config)));
@@ -1138,8 +1183,13 @@ html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity 
       if (ours) safe("frame", () => startFrameMode(window));
       return;
     }
-    dbg(`clean-tube ${true ? "1.3.1" : "?"}`, `${innerWidth}x${innerHeight}`);
-    onReady(() => safe("touchprobe", () => installTouchProbe(document)));
+    const version = true ? "1.3.2" : "?";
+    dbg(`clean-tube ${version}`, `${innerWidth}x${innerHeight}`, `ready=${document.readyState}`, `late=${late}`, `lateAd=${lateAd}`);
+    onReady(() => {
+      safe("badge", () => showBadge(`Clean Tube ${version}${late ? " \xB7 late" : ""}${lateAd ? " \xB7 reloading ad-free" : ""}`));
+      safe("flushdebug", flushDebug);
+      safe("touchprobe", () => installTouchProbe(document));
+    });
     if (config.autoPip) safe("fullscreen", () => preferNativeFullscreen(window));
     safe("visibility", () => installVisibilityOverride(window));
     safe("adskip", () => startAdSkip());

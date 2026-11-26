@@ -31,7 +31,22 @@ export function describe(n) {
   return `${n.tagName.toLowerCase()}${id}${cls}`;
 }
 
+// Brief load confirmation so a page without it is known to be running without Clean Tube.
+export function showBadge(text) {
+  if (!document.body) return;
+  const b = document.createElement('div');
+  b.id = 'ct-badge';
+  b.textContent = text;
+  b.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top) + 6px);left:50%;transform:translateX(-50%);'
+    + 'z-index:2147483647;pointer-events:none;background:rgba(0,0,0,.7);color:#fff;'
+    + 'font:600 11px/1 -apple-system,system-ui,sans-serif;padding:5px 9px;border-radius:10px;';
+  document.body.appendChild(b);
+  setTimeout(() => b.remove(), 2500);
+}
+
 function render() {
+  // YouTube's app shell can drop foreign body children while it boots.
+  if (box && !box.isConnected) box = null;
   if (!box) {
     if (!document.body) return;
     box = document.createElement('div');
@@ -51,6 +66,11 @@ export function dbg(...parts) {
   lines.push(`${ts} ${parts.join(' ')}`);
   if (lines.length > MAX) lines.shift();
   try { render(); } catch { /* ignore */ }
+}
+
+// Lines logged before <body> exists are shown once it does.
+export function flushDebug() {
+  if (lines.length) try { render(); } catch { /* ignore */ }
 }
 
 // Logs where every touch actually lands, independent of the player listeners.

@@ -145,6 +145,8 @@ def main():
 
         run_dock_checks(page)
 
+        run_late_check(browser, dev)
+
         browser.close()
 
     failed = [n for n, ok in results if ok is False]
@@ -240,6 +242,31 @@ def run_dock_checks(page):
     safe_eval(page, KICK)
     record("(f3) tap in frame opens video full-size", navigated and wait_true(
         page, "() => { const v = document.querySelector('video'); return v && v.currentTime > 0.5; }", 10))
+
+
+def run_late_check(browser, dev):
+    """Userscripts on iOS can inject after the inline player response; simulate that with planted ads."""
+    ctx = browser.new_context(**dev, locale="en-US")
+    ctx.add_cookies([{"name": "SOCS", "value": "CAI", "domain": ".youtube.com", "path": "/"}])
+    page = ctx.new_page()
+    reqs = []
+    page.on("request", lambda r: reqs.append(r.url) if "/youtubei/v1/player" in r.url else None)
+    open_watch(page, URL)
+    wait_true(page, "() => { const v = document.querySelector('video'); return v && v.currentTime > 0.5; }", 10)
+    safe_eval(page, "() => { window.ytInitialPlayerResponse.adPlacements = [{}]; }")
+    n = len(reqs)
+    page.evaluate("(src) => { (0, eval)(src); }", DIST.read_text(encoding="utf-8"))
+    badge = safe_eval(page, "() => { const b = document.getElementById('ct-badge'); return b ? b.textContent : ''; }", "")
+    record("(g0) badge reports late injection", "late" in badge and "ad-free" in badge, badge)
+    end = time.time() + 12
+    while time.time() < end and len(reqs) == n:
+        time.sleep(0.25)
+    reloaded = len(reqs) > n
+    time.sleep(2)
+    safe_eval(page, KICK)
+    record("(g1) late injection with ads re-requests the video", reloaded and advancing(page)
+           and safe_eval(page, "() => new URLSearchParams(location.search).get('v')") == VID)
+    ctx.close()
 
 
 if __name__ == "__main__":

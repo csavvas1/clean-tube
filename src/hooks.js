@@ -18,6 +18,16 @@ function trap(win, name) {
   } catch (e) { console.warn('[clean-tube] trap', name, e); }
 }
 
+// Userscripts on iOS loads script code asynchronously, so "document-start" can land after
+// YouTube's inline player response was already handed to the player with its ads.
+export function lateAdVideo(win) {
+  const r = win.ytInitialPlayerResponse;
+  if (!r || typeof r !== 'object') return null;
+  const id = r.videoDetails && r.videoDetails.videoId;
+  if (!id) return null;
+  return ['adPlacements', 'adSlots', 'playerAds'].some((k) => k in r) ? id : null;
+}
+
 export function installHooks(win) {
   const origParse = win.JSON.parse;
   win.JSON.parse = function parse(text, reviver) {

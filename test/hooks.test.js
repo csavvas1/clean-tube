@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { installHooks } from '../src/hooks.js';
+import { installHooks, lateAdVideo } from '../src/hooks.js';
 
 function fakeWin() {
   class Response {
@@ -54,4 +54,16 @@ test('pre-existing value is pruned when hooks install late', () => {
   installHooks(w);
   assert.equal('adSlots' in w.ytInitialPlayerResponse, false);
   assert.equal(w.ytInitialPlayerResponse.n, 1);
+});
+
+test('lateAdVideo: video id when the already-loaded response carries ads', () => {
+  assert.equal(lateAdVideo({ ytInitialPlayerResponse: { videoDetails: { videoId: 'v1' }, adPlacements: [1] } }), 'v1');
+  assert.equal(lateAdVideo({ ytInitialPlayerResponse: { videoDetails: { videoId: 'v2' }, playerAds: [] } }), 'v2');
+});
+
+test('lateAdVideo: null when early, ad-free, or heartbeat-only', () => {
+  assert.equal(lateAdVideo({}), null);
+  assert.equal(lateAdVideo({ ytInitialPlayerResponse: { videoDetails: { videoId: 'v' } } }), null);
+  assert.equal(lateAdVideo({ ytInitialPlayerResponse: { videoDetails: { videoId: 'v' }, adBreakHeartbeatParams: 'x' } }), null);
+  assert.equal(lateAdVideo({ ytInitialPlayerResponse: { adSlots: [] } }), null);
 });

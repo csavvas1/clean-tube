@@ -1,6 +1,6 @@
 import { loadConfig } from './config.js';
 import { safe, onReady, findVideo, player, currentVideoId, waitFor } from './util.js';
-import { installHooks } from './hooks.js';
+import { installHooks, lateAdVideo } from './hooks.js';
 import { installVisibilityOverride, setupMediaSession } from './background.js';
 import { startAdSkip } from './adskip.js';
 import { enablePip, preferNativeFullscreen } from './pip.js';
@@ -8,8 +8,10 @@ import { maxQuality } from './quality.js';
 import { attachSponsorBlock } from './sponsorblock.js';
 import { installUi, blockAppPrompts } from './ui.js';
 import { startFrameMode } from './frame.js';
-import { dbg, describe, installTouchProbe } from './debug.js';
+import { dbg, describe, installTouchProbe, showBadge, flushDebug } from './debug.js';
 import { initMiniPlayer, undock, isDocked, prewarmBrowse, attachDockGestures } from './miniplayer.js';
+
+let lateAd = null;
 
 function inFrame() {
   try { return window.top !== window; } catch { return true; }
@@ -63,6 +65,16 @@ async function onWatchPage(config) {
     const d = p && p.getVideoData ? p.getVideoData() : null;
     return d && d.video_id === id;
   }, 10000, 250);
+  if (ready && currentVideoId() === id && lateAd === id) {
+    lateAd = null;
+    // Re-request the video so its player response comes through the hooks without ads.
+    safe('late-reload', () => {
+      const p = player();
+      const t = p.getCurrentTime ? p.getCurrentTime() : 0;
+      dbg('late-reload', id, `t=${t}`);
+      p.loadVideoById({ videoId: id, startSeconds: p.classList.contains('ad-showing') ? 0 : t });
+    });
+  }
   if (ready && currentVideoId() === id) safe('mediasession', () => setupMediaSession(video, id));
   // Wait until the video has a head start before loading the browse frame alongside it.
   if (config.miniPlayer) setTimeout(() => safe('prewarm', prewarmBrowse), 4000);
@@ -75,6 +87,8 @@ function run() {
   // CT_CONFIG is a global var from the config block the build prepends.
   const config = loadConfig(typeof CT_CONFIG !== 'undefined' ? CT_CONFIG : undefined);
 
+  const late = document.readyState !== 'loading' || !!window.ytInitialPlayerResponse;
+  if (!inFrame()) lateAd = safe('late', () => lateAdVideo(window)) || null;
   safe('hooks', () => installHooks(window));
   safe('appprompts', () => blockAppPrompts(document));
   onReady(() => safe('ui', () => installUi(config)));
@@ -86,8 +100,13 @@ function run() {
     return;
   }
 
-  dbg(`clean-tube ${typeof CT_VERSION !== 'undefined' ? CT_VERSION : '?'}`, `${innerWidth}x${innerHeight}`);
-  onReady(() => safe('touchprobe', () => installTouchProbe(document)));
+  const version = typeof CT_VERSION !== 'undefined' ? CT_VERSION : '?';
+  dbg(`clean-tube ${version}`, `${innerWidth}x${innerHeight}`, `ready=${document.readyState}`, `late=${late}`, `lateAd=${lateAd}`);
+  onReady(() => {
+    safe('badge', () => showBadge(`Clean Tube ${version}${late ? ' · late' : ''}${lateAd ? ' · reloading ad-free' : ''}`));
+    safe('flushdebug', flushDebug);
+    safe('touchprobe', () => installTouchProbe(document));
+  });
   if (config.autoPip) safe('fullscreen', () => preferNativeFullscreen(window));
   safe('visibility', () => installVisibilityOverride(window));
   safe('adskip', () => startAdSkip());
