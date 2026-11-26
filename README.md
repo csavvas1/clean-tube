@@ -61,7 +61,7 @@ Add `&cleantube=off` (or `?cleantube=off`) to any m.youtube.com URL to load that
 | Nothing changes, ads still show | Userscripts must be **Allowed** for m.youtube.com (step 2); make sure you're on **m.**youtube.com, not the YouTube app. |
 | Stops when locked | Start playback first, then lock. If iOS still pauses it, press play on the lock screen once. |
 | No PiP button | Reload the page. Check `autoPip` / PiP in iOS settings (step 4). |
-| Mini player missing | `miniPlayer` may be `false` (it ships disabled if it couldn't pass testing). Use PiP instead. |
+| Mini player missing | Check `miniPlayer` is `true` in the config block. Otherwise use PiP. |
 | Something broke after a YouTube change | Use the kill switch to confirm, then open an issue on the repo. |
 
 ## Development

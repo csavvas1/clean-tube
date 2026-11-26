@@ -77,7 +77,9 @@ function run() {
   onReady(() => safe('ui', () => installUi(config)));
 
   if (inFrame()) {
-    safe('frame', () => startFrameMode(window));
+    let ours = false;
+    try { ours = !!window.frameElement && window.frameElement.id === 'ct-browse'; } catch { /* cross-origin */ }
+    if (ours) safe('frame', () => startFrameMode(window));
     return;
   }
 

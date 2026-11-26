@@ -209,12 +209,12 @@ var CT_CONFIG = {
       if (e.type === "blur" && e.target !== win) return;
       e.stopImmediatePropagation();
     };
-    for (const t of ["visibilitychange", "webkitvisibilitychange", "blur", "pagehide"]) {
+    for (const t of ["visibilitychange", "webkitvisibilitychange", "blur"]) {
       win.addEventListener(t, swallow, true);
     }
     doc.addEventListener("pause", (e) => {
       const v = e.target;
-      if (v && v.tagName === "VIDEO" && Date.now() - realHiddenAt < 2e3) {
+      if (v && v.tagName === "VIDEO" && !v.ended && Date.now() - realHiddenAt < 2e3) {
         v.play().catch(() => {
         });
       }
@@ -396,6 +396,8 @@ var CT_CONFIG = {
     if (gen !== generation || !segments.length) return;
     const onTime = () => {
       if (currentVideoId() !== videoId) return;
+      const p = player();
+      if (p && p.classList && p.classList.contains("ad-showing")) return;
       const to = skipTarget(video.currentTime, segments, video.duration);
       if (to != null) video.currentTime = to;
     };
@@ -755,7 +757,12 @@ html.ct-docked #ct-dock-tap {
     safe("hooks", () => installHooks(window));
     onReady(() => safe("ui", () => installUi(config)));
     if (inFrame()) {
-      safe("frame", () => startFrameMode(window));
+      let ours = false;
+      try {
+        ours = !!window.frameElement && window.frameElement.id === "ct-browse";
+      } catch {
+      }
+      if (ours) safe("frame", () => startFrameMode(window));
       return;
     }
     safe("visibility", () => installVisibilityOverride(window));

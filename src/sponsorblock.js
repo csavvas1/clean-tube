@@ -1,4 +1,4 @@
-import { currentVideoId } from './util.js';
+import { currentVideoId, player } from './util.js';
 
 export const CATEGORIES = ['sponsor', 'selfpromo', 'interaction'];
 
@@ -41,6 +41,8 @@ export async function attachSponsorBlock(video, videoId) {
   const onTime = () => {
     // YouTube reuses the <video> element; ignore ticks after navigating to another video.
     if (currentVideoId() !== videoId) return;
+    const p = player();
+    if (p && p.classList && p.classList.contains('ad-showing')) return;
     const to = skipTarget(video.currentTime, segments, video.duration);
     if (to != null) video.currentTime = to;
   };

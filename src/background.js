@@ -21,13 +21,13 @@ export function installVisibilityOverride(win) {
     if (e.type === 'blur' && e.target !== win) return;
     e.stopImmediatePropagation();
   };
-  for (const t of ['visibilitychange', 'webkitvisibilitychange', 'blur', 'pagehide']) {
+  for (const t of ['visibilitychange', 'webkitvisibilitychange', 'blur']) {
     win.addEventListener(t, swallow, true);
   }
 
   doc.addEventListener('pause', (e) => {
     const v = e.target;
-    if (v && v.tagName === 'VIDEO' && Date.now() - realHiddenAt < 2000) {
+    if (v && v.tagName === 'VIDEO' && !v.ended && Date.now() - realHiddenAt < 2000) {
       v.play().catch(() => {});
     }
   }, true);
