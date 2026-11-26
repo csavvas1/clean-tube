@@ -7,6 +7,8 @@ const SKIP_SELECTORS = [
   '.ytp-ad-skip-button-container button',
 ].join(',');
 
+const MAX_AD_SECONDS = 180;
+
 let timer = null;
 
 export function startAdSkip() {
@@ -19,7 +21,8 @@ export function startAdSkip() {
     if (p.classList.contains('ad-showing')) {
       if (wasMuted === null) wasMuted = v.muted;
       v.muted = true;
-      if (isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.2) {
+      // Stitched mid-rolls report the whole program's duration; only seek on standalone short ads.
+      if (isFinite(v.duration) && v.duration > 0 && v.duration <= MAX_AD_SECONDS && v.currentTime < v.duration - 0.2) {
         v.currentTime = v.duration - 0.1;
       }
       const btn = p.querySelector(SKIP_SELECTORS);
