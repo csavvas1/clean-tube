@@ -15,22 +15,27 @@ let timer = null;
 export function startAdSkip() {
   if (timer) return;
   let saved = null;
+  const restore = () => {
+    if (!saved) return;
+    saved.el.muted = saved.muted;
+    try { saved.el.playbackRate = saved.rate; } catch (e) { /* rate unsupported */ }
+    saved = null;
+  };
   timer = setInterval(() => {
     const p = player();
     const v = findVideo();
+    if (saved && saved.el !== v) restore();
     if (!p || !v) return;
     if (p.classList.contains('ad-showing')) {
-      if (saved === null) saved = { muted: v.muted, rate: v.playbackRate };
+      if (!saved) saved = { el: v, muted: v.muted, rate: v.playbackRate };
       v.muted = true;
       if (v.playbackRate !== AD_RATE) {
         try { v.playbackRate = AD_RATE; } catch (e) { /* rate unsupported */ }
       }
       const btn = p.querySelector(SKIP_SELECTORS);
       if (btn) btn.click();
-    } else if (saved !== null) {
-      v.muted = saved.muted;
-      v.playbackRate = saved.rate;
-      saved = null;
+    } else {
+      restore();
     }
   }, 300);
 }
