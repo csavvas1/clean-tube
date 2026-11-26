@@ -26,11 +26,20 @@ export function attachSwipe(target, { onDown, onSide } = {}) {
       : null;
   }, { passive: true });
 
+  // Non-passive so a downward drag on the player doesn't also scroll or pull-to-refresh the page.
+  target.addEventListener('touchmove', (e) => {
+    if (!start) return;
+    if (!e.touches || e.touches.length !== 1) { start = null; return; }
+    const dx = e.touches[0].clientX - start.x;
+    const dy = e.touches[0].clientY - start.y;
+    if (dy > 10 && dy > RATIO * Math.abs(dx) && e.cancelable) e.preventDefault();
+  }, { passive: false });
+
   target.addEventListener('touchend', (e) => {
     const s = start;
     start = null;
     const end = e.changedTouches && e.changedTouches[0];
-    if (!s || !end) return;
+    if (!s || !end || (e.touches && e.touches.length > 0)) return;
     const kind = classifySwipe(end.clientX - s.x, end.clientY - s.y, Date.now() - s.t);
     const h = handlers.get(target) || {};
     if (kind === 'down' && h.onDown) h.onDown();

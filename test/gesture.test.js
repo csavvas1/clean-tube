@@ -57,6 +57,32 @@ test('attachSwipe: ignores multi-touch and missing handlers', () => {
   assert.deepEqual(calls, []);
 });
 
+test('attachSwipe: touchmove cancels native scroll only for downward drags', () => {
+  const t = fakeTarget();
+  attachSwipe(t, {});
+  assert.equal(t.ls.touchmove[0].opts.passive, false);
+  let prevented = 0;
+  const move = (x, y) => ({ touches: [touch(x, y)], cancelable: true, preventDefault: () => { prevented++; } });
+  t.fire('touchstart', { touches: [touch(100, 100)] });
+  t.fire('touchmove', move(102, 130));
+  assert.equal(prevented, 1);
+  t.fire('touchmove', move(100, 60));
+  t.fire('touchmove', move(160, 105));
+  assert.equal(prevented, 1);
+});
+
+test('attachSwipe: a second finger mid-gesture invalidates the swipe', () => {
+  const t = fakeTarget();
+  const calls = [];
+  attachSwipe(t, { onDown: () => calls.push('down') });
+  t.fire('touchstart', { touches: [touch(100, 100)] });
+  t.fire('touchmove', { touches: [touch(100, 150), touch(300, 300)], cancelable: true, preventDefault() {} });
+  t.fire('touchend', { changedTouches: [touch(100, 260)], touches: [] });
+  t.fire('touchstart', { touches: [touch(100, 100)] });
+  t.fire('touchend', { changedTouches: [touch(100, 260)], touches: [touch(300, 300)] });
+  assert.deepEqual(calls, []);
+});
+
 test('attachSwipe: second call swaps handlers without adding listeners', () => {
   const t = fakeTarget();
   const calls = [];
