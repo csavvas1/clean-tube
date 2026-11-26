@@ -1,1 +1,2 @@
-console.log('[clean-tube] loaded');
+import { installVisibilityOverride } from './background.js';
+installVisibilityOverride(window);
