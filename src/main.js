@@ -18,8 +18,10 @@ function inFrame() {
 function watchNavigation(fn) {
   let last = null;
   const check = () => {
-    if (location.href === last) return;
-    last = location.href;
+    // Key on page + video, not href: YouTube rewrites hash/query (#menu, &pp=) on the same video.
+    const key = `${location.pathname}|${currentVideoId() || ''}`;
+    if (key === last) return;
+    last = key;
     const r = safe('nav', fn);
     if (r && typeof r.catch === 'function') r.catch((e) => console.warn('[clean-tube] nav', e));
   };

@@ -48,6 +48,7 @@ html.ct-docked #ct-dock-tap {
 `;
 
 let inited = false;
+let dockBar = null;
 
 export function isDocked() {
   return document.documentElement.classList.contains('ct-docked');
@@ -103,7 +104,9 @@ export function dock() {
   const host = document.getElementById('player-container-id');
   if (!host || !currentVideoId() || !findVideo()) return;
   ensureTapLayer(host);
-  document.body.appendChild(buildBar());
+  // Reuse one bar so attachSwipe's listeners are registered only once per session.
+  if (!dockBar) dockBar = buildBar();
+  document.body.appendChild(dockBar);
   document.body.appendChild(el('iframe', { id: 'ct-browse', src: '/', title: 'Browse' }));
   document.documentElement.classList.add('ct-docked');
   syncBar();
@@ -127,11 +130,13 @@ export function closeMini() {
 
 function openWatch(href) {
   const want = new URL(href, location.origin).searchParams.get('v');
+  const before = location.href;
   const a = el('a', { href, style: 'display:none' });
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => { if (currentVideoId() !== want) location.assign(href); }, 3000);
+  // Only fall back if the SPA click went nowhere; don't yank the user back if they moved on.
+  setTimeout(() => { if (location.href === before && currentVideoId() !== want) location.assign(href); }, 3000);
 }
 
 export function initMiniPlayer() {
