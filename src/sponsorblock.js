@@ -14,16 +14,20 @@ export function parseSegments(raw) {
     .sort((x, y) => x[0] - y[0]);
 }
 
-export function skipTarget(t, segments) {
+export function skipTarget(t, segments, duration = Infinity) {
+  const end = isFinite(duration) && duration > 0 ? duration : Infinity;
+  if (t >= end - 0.5) return null;
   for (const [a, b] of segments) {
-    if (t >= a && t < b - 0.1) return b;
+    if (t >= a && t < b - 0.1) return Math.min(b, end);
   }
   return null;
 }
 
 let detach = null;
+let generation = 0;
 
 export async function attachSponsorBlock(video, videoId) {
+  const gen = ++generation;
   if (detach) { detach(); detach = null; }
   if (!video || !videoId) return;
   let segments = [];
@@ -31,9 +35,9 @@ export async function attachSponsorBlock(video, videoId) {
     const res = await fetch(segmentUrl(videoId));
     if (res.ok) segments = parseSegments(await res.json());
   } catch (e) { return; }
-  if (!segments.length) return;
+  if (gen !== generation || !segments.length) return;
   const onTime = () => {
-    const to = skipTarget(video.currentTime, segments);
+    const to = skipTarget(video.currentTime, segments, video.duration);
     if (to != null) video.currentTime = to;
   };
   video.addEventListener('timeupdate', onTime);

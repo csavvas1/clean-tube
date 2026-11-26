@@ -34,3 +34,11 @@ test('skipTarget returns segment end when inside a segment', () => {
   assert.equal(skipTarget(115, segs), 130);
   assert.equal(skipTarget(131, segs), null);
 });
+
+test('skipTarget caps at duration and stops near the end', () => {
+  const segs = [[100, 500]];
+  assert.equal(skipTarget(110, segs, 300), 300);
+  assert.equal(skipTarget(299.8, segs, 300), null);
+  assert.equal(skipTarget(300, segs, 300), null);
+  assert.equal(skipTarget(110, segs, NaN), 500);
+});
