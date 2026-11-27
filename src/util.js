@@ -1,5 +1,10 @@
+import { rlog } from './remotelog.js';
+
 export function safe(name, fn) {
-  try { return fn(); } catch (e) { console.warn('[clean-tube]', name, e); }
+  try { return fn(); } catch (e) {
+    console.warn('[clean-tube]', name, e);
+    rlog('error', { at: name, msg: String(e && e.message || e).slice(0, 200) });
+  }
 }
 
 export function onReady(fn) {

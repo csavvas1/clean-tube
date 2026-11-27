@@ -1,0 +1,57 @@
+// Firebase Realtime Database REST endpoint; empty string disables remote logging.
+export const LOG_URL = '';
+
+const FLUSH_MS = 4000;
+const MAX_EVENTS = 400;
+
+export function dayKey(d = new Date()) {
+  return d.toISOString().slice(0, 10);
+}
+
+export function createRemoteLog({ fetch, url, now = Date.now, rand = Math.random }) {
+  const sid = rand().toString(36).slice(2, 10);
+  const t0 = now();
+  const queue = [];
+  let seq = 0;
+  let timer = null;
+
+  function flush() {
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (!queue.length) return;
+    const body = JSON.stringify({ s: sid, at: { '.sv': 'timestamp' }, e: queue.splice(0) });
+    try {
+      const r = fetch(`${url}/logs/${dayKey(new Date(now()))}.json`, {
+        method: 'POST', body, keepalive: true, credentials: 'omit',
+      });
+      if (r && typeof r.catch === 'function') r.catch(() => {});
+    } catch { /* offline or blocked */ }
+  }
+
+  function log(ev, data) {
+    if (seq >= MAX_EVENTS) return;
+    const e = { n: seq++, ms: now() - t0, ev };
+    if (data !== undefined) e.d = data;
+    queue.push(e);
+    if (!timer) timer = setTimeout(flush, FLUSH_MS);
+  }
+
+  return { sid, log, flush };
+}
+
+let active = null;
+
+export function startRemoteLog(win, meta) {
+  if (active || !LOG_URL || typeof win.fetch !== 'function') return;
+  // Keep the native fetch: YouTube may wrap window.fetch later.
+  const f = win.fetch.bind(win);
+  active = createRemoteLog({ fetch: f, url: LOG_URL });
+  active.log('boot', meta);
+  win.addEventListener('pagehide', active.flush);
+  win.document.addEventListener('visibilitychange', () => {
+    if (win.document.visibilityState === 'hidden') active.flush();
+  });
+}
+
+export function rlog(ev, data) {
+  if (active) active.log(ev, data);
+}

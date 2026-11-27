@@ -10,8 +10,15 @@ import { installUi, blockAppPrompts } from './ui.js';
 import { startFrameMode } from './frame.js';
 import { dbg, describe, installTouchProbe, showBadge, flushDebug } from './debug.js';
 import { initMiniPlayer, undock, isDocked, prewarmBrowse, attachDockGestures } from './miniplayer.js';
+import { startRemoteLog, rlog } from './remotelog.js';
 
 let lateAd = null;
+let badgeNote = '';
+
+function badge(version) {
+  safe('badge', () => showBadge(`Clean Tube ${version}${badgeNote}`));
+  badgeNote = '';
+}
 
 function inFrame() {
   try { return window.top !== window; } catch { return true; }
@@ -36,14 +43,16 @@ function watchNavigation(fn) {
   onReady(check);
 }
 
-async function onWatchPage(config) {
+async function onWatchPage(config, version) {
   const id = currentVideoId();
+  rlog('nav', { path: location.pathname, watch: !!id });
   if (!id) {
     if (isDocked()) undock();
     return;
   }
+  badge(version);
   const video = await waitFor(findVideo, 15000, 250);
-  if (!video || currentVideoId() !== id) return;
+  if (!video || currentVideoId() !== id) { rlog('no-video'); return; }
 
   safe('pip', () => enablePip(video, config.autoPip));
   if (config.miniPlayer) {
@@ -72,6 +81,7 @@ async function onWatchPage(config) {
       const p = player();
       const t = p.getCurrentTime ? p.getCurrentTime() : 0;
       dbg('late-reload', id, `t=${t}`);
+      rlog('late-reload', { t: Math.round(t) });
       p.loadVideoById({ videoId: id, startSeconds: p.classList.contains('ad-showing') ? 0 : t });
     });
   }
@@ -88,7 +98,10 @@ function run() {
   const config = loadConfig(typeof CT_CONFIG !== 'undefined' ? CT_CONFIG : undefined);
 
   const late = document.readyState !== 'loading' || !!window.ytInitialPlayerResponse;
+  const version = typeof CT_VERSION !== 'undefined' ? CT_VERSION : '?';
+  if (!inFrame()) safe('remotelog', () => startRemoteLog(window, { v: version, ready: document.readyState, late, ipr: !!window.ytInitialPlayerResponse, w: innerWidth, h: innerHeight }));
   if (!inFrame()) lateAd = safe('late', () => lateAdVideo(window)) || null;
+  if (lateAd) rlog('late-ad');
   safe('hooks', () => installHooks(window));
   safe('appprompts', () => blockAppPrompts(document));
   onReady(() => safe('ui', () => installUi(config)));
@@ -100,10 +113,10 @@ function run() {
     return;
   }
 
-  const version = typeof CT_VERSION !== 'undefined' ? CT_VERSION : '?';
+  badgeNote = `${late ? ' · late' : ''}${lateAd ? ' · reloading ad-free' : ''}`;
   dbg(`clean-tube ${version}`, `${innerWidth}x${innerHeight}`, `ready=${document.readyState}`, `late=${late}`, `lateAd=${lateAd}`);
   onReady(() => {
-    safe('badge', () => showBadge(`Clean Tube ${version}${late ? ' · late' : ''}${lateAd ? ' · reloading ad-free' : ''}`));
+    if (!currentVideoId()) badge(version);
     safe('flushdebug', flushDebug);
     safe('touchprobe', () => installTouchProbe(document));
   });
@@ -111,7 +124,7 @@ function run() {
   safe('visibility', () => installVisibilityOverride(window));
   safe('adskip', () => startAdSkip());
   if (config.miniPlayer) onReady(() => safe('miniplayer', () => initMiniPlayer()));
-  watchNavigation(() => onWatchPage(config));
+  watchNavigation(() => onWatchPage(config, version));
 }
 
 run();

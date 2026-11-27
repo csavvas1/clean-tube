@@ -81,3 +81,9 @@ test('hasAdText detects quoted ad keys only', () => {
   assert.equal(hasAdText(null), false);
   assert.ok(AD_RENDERERS.size >= 4);
 });
+
+test('pruneAds counts removals in stats', () => {
+  const stats = { removed: 0 };
+  pruneAds({ adPlacements: [1], playerAds: [2], items: [{ adSlotRenderer: {} }, { videoRenderer: {} }] }, stats);
+  assert.equal(stats.removed, 3);
+});

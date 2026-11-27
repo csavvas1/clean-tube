@@ -34,6 +34,8 @@ export function describe(n) {
 // Brief load confirmation so a page without it is known to be running without Clean Tube.
 export function showBadge(text) {
   if (!document.body) return;
+  const old = document.getElementById('ct-badge');
+  if (old) old.remove();
   const b = document.createElement('div');
   b.id = 'ct-badge';
   b.textContent = text;

@@ -24,7 +24,7 @@ function isAdItem(x) {
   return hasAdRenderer(x) || hasAdRenderer(x.richItemRenderer && x.richItemRenderer.content);
 }
 
-export function pruneAds(root) {
+export function pruneAds(root, stats) {
   if (!root || typeof root !== 'object') return root;
   const seen = new WeakSet();
   const stack = [root];
@@ -34,11 +34,11 @@ export function pruneAds(root) {
     seen.add(node);
     if (Array.isArray(node)) {
       for (let i = node.length - 1; i >= 0; i--) {
-        if (isAdItem(node[i])) node.splice(i, 1);
+        if (isAdItem(node[i])) { node.splice(i, 1); if (stats) stats.removed++; }
         else if (node[i] && typeof node[i] === 'object') stack.push(node[i]);
       }
     } else {
-      for (const k of AD_KEYS) if (k in node) delete node[k];
+      for (const k of AD_KEYS) if (k in node) { delete node[k]; if (stats) stats.removed++; }
       for (const k of Object.keys(node)) {
         const v = node[k];
         if (v && typeof v === 'object') stack.push(v);
