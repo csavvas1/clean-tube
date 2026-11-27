@@ -99,7 +99,7 @@ function run() {
 
   const late = document.readyState !== 'loading' || !!window.ytInitialPlayerResponse;
   const version = typeof CT_VERSION !== 'undefined' ? CT_VERSION : '?';
-  if (!inFrame()) safe('remotelog', () => startRemoteLog(window, { v: version, ready: document.readyState, late, ipr: !!window.ytInitialPlayerResponse, w: innerWidth, h: innerHeight }));
+  if (!inFrame()) safe('remotelog', () => startRemoteLog(window, { v: version, ready: document.readyState, late, ipr: !!window.ytInitialPlayerResponse, w: innerWidth, h: innerHeight, os: (navigator.userAgent.match(/OS (\d+[_\d]*)/) || [])[1] || null, wd: !!navigator.webdriver }));
   if (!inFrame()) lateAd = safe('late', () => lateAdVideo(window)) || null;
   if (lateAd) rlog('late-ad');
   safe('hooks', () => installHooks(window));

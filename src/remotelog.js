@@ -1,5 +1,5 @@
 // Firebase Realtime Database REST endpoint; empty string disables remote logging.
-export const LOG_URL = '';
+export const LOG_URL = 'https://clean-tube-bab8e-default-rtdb.europe-west1.firebasedatabase.app';
 
 const FLUSH_MS = 4000;
 const MAX_EVENTS = 400;

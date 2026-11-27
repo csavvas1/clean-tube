@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean Tube
 // @namespace    https://github.com/csavvas1/clean-tube
-// @version      1.3.3
+// @version      1.3.4
 // @description  Ad-free, app-like m.youtube.com for iPhone Safari
 // @match        *://m.youtube.com/*
 // @run-at       document-start
@@ -40,7 +40,7 @@ var CT_CONFIG = {
   }
 
   // src/remotelog.js
-  var LOG_URL = "";
+  var LOG_URL = "https://clean-tube-bab8e-default-rtdb.europe-west1.firebasedatabase.app";
   var FLUSH_MS = 4e3;
   var MAX_EVENTS = 400;
   function dayKey(d = /* @__PURE__ */ new Date()) {
@@ -1286,8 +1286,8 @@ html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity 
     if (new URLSearchParams(location.search).get("cleantube") === "off") return;
     const config = loadConfig(typeof CT_CONFIG !== "undefined" ? CT_CONFIG : void 0);
     const late = document.readyState !== "loading" || !!window.ytInitialPlayerResponse;
-    const version = true ? "1.3.3" : "?";
-    if (!inFrame()) safe("remotelog", () => startRemoteLog(window, { v: version, ready: document.readyState, late, ipr: !!window.ytInitialPlayerResponse, w: innerWidth, h: innerHeight }));
+    const version = true ? "1.3.4" : "?";
+    if (!inFrame()) safe("remotelog", () => startRemoteLog(window, { v: version, ready: document.readyState, late, ipr: !!window.ytInitialPlayerResponse, w: innerWidth, h: innerHeight, os: (navigator.userAgent.match(/OS (\d+[_\d]*)/) || [])[1] || null, wd: !!navigator.webdriver }));
     if (!inFrame()) lateAd = safe("late", () => lateAdVideo(window)) || null;
     if (lateAd) rlog("late-ad");
     safe("hooks", () => installHooks(window));
