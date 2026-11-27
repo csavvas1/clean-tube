@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean Tube
 // @namespace    https://github.com/csavvas1/clean-tube
-// @version      1.4.1
+// @version      1.4.2
 // @description  Ad-free, app-like m.youtube.com for iPhone Safari
 // @match        *://m.youtube.com/*
 // @run-at       document-start
@@ -300,6 +300,11 @@ var CT_CONFIG = {
     if (ended || now - user < USER_MS) return false;
     return hidden || now - hiddenAt < HIDDEN_MS;
   }
+  var PENDING_MS = 4e3;
+  function resumeOnHide({ paused, ended, pausedAt, now, lastUserAt: user }) {
+    if (!paused || ended) return false;
+    return now - pausedAt < PENDING_MS && pausedAt - user >= USER_MS;
+  }
   function installKeepAlive(win) {
     win.setInterval(() => {
       win._lact = Date.now();
@@ -344,6 +349,7 @@ var CT_CONFIG = {
     } catch (e) {
     }
     let interrupted = null;
+    let pending = null;
     const resume = (v, why) => {
       if (!v.paused || v.ended) return;
       v.play().then(() => rlog("bg-play", { why, ok: true }), (e) => rlog("bg-play", { why, ok: false, err: e && e.name }));
@@ -362,6 +368,13 @@ var CT_CONFIG = {
         rlog("vis", { h: realHidden() });
         if (realHidden()) {
           realHiddenAt = Date.now();
+          const p = pending;
+          pending = null;
+          if (p && resumeOnHide({ paused: p.v.paused, ended: p.v.ended, pausedAt: p.at, now: realHiddenAt, lastUserAt })) {
+            rlog("bg-hide", { ago: ago(p.at), act: "resume" });
+            interrupted = p.v;
+            resume(p.v, "hidden");
+          }
         } else if (interrupted) {
           const v = interrupted;
           interrupted = null;
@@ -388,6 +401,7 @@ var CT_CONFIG = {
         resume(v, "pause");
       } else if (!v.ended && Date.now() - lastUserAt >= USER_MS) {
         rlog("bg-pause", { ...state(v), act: "later" });
+        pending = { v, at: Date.now() };
         setTimeout(() => {
           if (check(v)) {
             rlog("bg-pause2", { ...state(v), act: "resume" });
@@ -1730,7 +1744,7 @@ ytm-app { padding-bottom: ${b + BAR_H}px !important; }`;
     if (new URLSearchParams(location.search).get("cleantube") === "off") return;
     const config = loadConfig(typeof CT_CONFIG !== "undefined" ? CT_CONFIG : void 0);
     const late = document.readyState !== "loading" || !!window.ytInitialPlayerResponse;
-    const version = true ? "1.4.1" : "?";
+    const version = true ? "1.4.2" : "?";
     if (!inFrame()) {
       safe("remotelog", () => {
         const nav = performance.getEntriesByType ? performance.getEntriesByType("navigation")[0] : null;

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { shouldResume, claimActions, autoplayId, goNext, goPrevious, installKeepAlive, youThereButton, YOU_THERE_DIALOGS, YOU_THERE_RENDERERS } from '../src/background.js';
+import { shouldResume, resumeOnHide, claimActions, autoplayId, goNext, goPrevious, installKeepAlive, youThereButton, YOU_THERE_DIALOGS, YOU_THERE_RENDERERS } from '../src/background.js';
 
 const base = { ended: false, now: 10000, lastUserAt: 0, hidden: true, hiddenAt: 9900 };
 
@@ -22,6 +22,26 @@ test('shouldResume: ended video is not restarted', () => {
 
 test('shouldResume: pause while visible and never hidden is kept', () => {
   assert.equal(shouldResume({ ...base, hidden: false, hiddenAt: 0 }), false);
+});
+
+// Fullscreen lock: iOS pauses ~2s before the page reports hidden.
+const hide = { paused: true, ended: false, pausedAt: 91500, now: 93400, lastUserAt: 0 };
+
+test('resumeOnHide: system pause just before hiding is undone', () => {
+  assert.equal(resumeOnHide(hide), true);
+});
+
+test('resumeOnHide: old pause is kept', () => {
+  assert.equal(resumeOnHide({ ...hide, pausedAt: 80000 }), false);
+});
+
+test('resumeOnHide: user pause before hiding is kept', () => {
+  assert.equal(resumeOnHide({ ...hide, lastUserAt: 91000 }), false);
+});
+
+test('resumeOnHide: video already playing or ended is left alone', () => {
+  assert.equal(resumeOnHide({ ...hide, paused: false }), false);
+  assert.equal(resumeOnHide({ ...hide, ended: true }), false);
 });
 
 test('installKeepAlive keeps the last-activity stamp fresh', () => {

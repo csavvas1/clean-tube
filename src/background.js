@@ -17,6 +17,14 @@ export function shouldResume({ ended, now, lastUserAt: user, hidden, hiddenAt })
   return hidden || now - hiddenAt < HIDDEN_MS;
 }
 
+const PENDING_MS = 4000;
+
+// Locking from fullscreen pauses the video ~2s before the page reports hidden.
+export function resumeOnHide({ paused, ended, pausedAt, now, lastUserAt: user }) {
+  if (!paused || ended) return false;
+  return now - pausedAt < PENDING_MS && pausedAt - user >= USER_MS;
+}
+
 // YouTube's "still watching?" check compares now against _lact, its last user-activity stamp.
 export function installKeepAlive(win) {
   win.setInterval(() => { win._lact = Date.now(); }, 30000);
@@ -50,6 +58,7 @@ export function installVisibilityOverride(win) {
   try { doc.hasFocus = () => true; } catch (e) { /* ignore */ }
 
   let interrupted = null;
+  let pending = null;
   const resume = (v, why) => {
     if (!v.paused || v.ended) return;
     v.play().then(() => rlog('bg-play', { why, ok: true }), (e) => rlog('bg-play', { why, ok: false, err: e && e.name }));
@@ -65,6 +74,13 @@ export function installVisibilityOverride(win) {
       rlog('vis', { h: realHidden() });
       if (realHidden()) {
         realHiddenAt = Date.now();
+        const p = pending;
+        pending = null;
+        if (p && resumeOnHide({ paused: p.v.paused, ended: p.v.ended, pausedAt: p.at, now: realHiddenAt, lastUserAt })) {
+          rlog('bg-hide', { ago: ago(p.at), act: 'resume' });
+          interrupted = p.v;
+          resume(p.v, 'hidden');
+        }
       } else if (interrupted) {
         // Back from lock/background: finish any resume iOS deferred.
         const v = interrupted;
@@ -92,6 +108,7 @@ export function installVisibilityOverride(win) {
       resume(v, 'pause');
     } else if (!v.ended && Date.now() - lastUserAt >= USER_MS) {
       rlog('bg-pause', { ...state(v), act: 'later' });
+      pending = { v, at: Date.now() };
       // Visibility may change just after the pause; look again once it has.
       setTimeout(() => {
         if (check(v)) { rlog('bg-pause2', { ...state(v), act: 'resume' }); interrupted = v; resume(v, 'later'); return; }
