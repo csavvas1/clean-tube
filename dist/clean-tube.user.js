@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean Tube
 // @namespace    https://github.com/csavvas1/clean-tube
-// @version      1.3.6
+// @version      1.3.7
 // @description  Ad-free, app-like m.youtube.com for iPhone Safari
 // @match        *://m.youtube.com/*
 // @run-at       document-start
@@ -1053,6 +1053,10 @@ html.ct-docked #ct-browse, html.ct-browsing #ct-browse { visibility: visible; po
 html.ct-dragging #player-container-id { z-index: 10000 !important; transform-origin: 0 0 !important; will-change: transform; }
 html.ct-dragging #ct-browse { visibility: visible; will-change: opacity; }
 html.ct-dragging #ct-dockbar { will-change: transform, opacity; }
+html.ct-resizing #player-container-id #player,
+html.ct-resizing #movie_player,
+html.ct-resizing #player-container-id .html5-video-container,
+html.ct-resizing #player-container-id video { transition: none !important; }
 `;
   var ICONS = {
     play: "M8 5.5v13l10.5-6.5z",
@@ -1064,6 +1068,12 @@ html.ct-dragging #ct-dockbar { will-change: transform, opacity; }
   var fullRect = null;
   var gest = null;
   var ticker = 0;
+  var resizingTimer = 0;
+  function freezeResize() {
+    document.documentElement.classList.add("ct-resizing");
+    clearTimeout(resizingTimer);
+    resizingTimer = setTimeout(() => document.documentElement.classList.remove("ct-resizing"), 2500);
+  }
   function isDocked() {
     return document.documentElement.classList.contains("ct-docked");
   }
@@ -1231,6 +1241,7 @@ ytm-app { padding-bottom: ${b + BAR_H}px !important; }`;
     document.body.appendChild(dockBar);
     prewarmBrowse();
     layoutFrame();
+    freezeResize();
     document.documentElement.classList.add("ct-docked");
     syncBar();
     startTicker();
@@ -1277,6 +1288,7 @@ ytm-app { padding-bottom: ${b + BAR_H}px !important; }`;
     stopTicker();
     const bar = document.getElementById("ct-dockbar");
     if (bar) bar.remove();
+    if (was) freezeResize();
     html.classList.remove("ct-docked", "ct-browsing");
     relayout();
     if (!was) return;
@@ -1546,7 +1558,7 @@ ytm-app { padding-bottom: ${b + BAR_H}px !important; }`;
     if (new URLSearchParams(location.search).get("cleantube") === "off") return;
     const config = loadConfig(typeof CT_CONFIG !== "undefined" ? CT_CONFIG : void 0);
     const late = document.readyState !== "loading" || !!window.ytInitialPlayerResponse;
-    const version = true ? "1.3.6" : "?";
+    const version = true ? "1.3.7" : "?";
     if (!inFrame()) safe("remotelog", () => startRemoteLog(window, { v: version, ready: document.readyState, late, ipr: !!window.ytInitialPlayerResponse, w: innerWidth, h: innerHeight, os: (navigator.userAgent.match(/OS (\d+[_\d]*)/) || [])[1] || null, wd: !!navigator.webdriver }));
     if (!inFrame()) lateAd = safe("late", () => lateAdVideo(window)) || null;
     if (lateAd) rlog("late-ad");

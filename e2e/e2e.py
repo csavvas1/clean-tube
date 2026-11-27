@@ -203,6 +203,28 @@ STALE_MINI_SIZES = """() => {
 }"""
 
 
+# Smallest player/video width relative to the host, per frame, once the expand has landed.
+SHRINK_WATCH = """() => {
+  window.__ctShrink = null;
+  const t0 = performance.now();
+  const tick = () => {
+    const h = document.documentElement.classList;
+    const host = document.getElementById('player-container-id');
+    if (!h.contains('ct-docked') && !h.contains('ct-dragging') && host) {
+      const w = host.getBoundingClientRect().width;
+      for (const s of ['#movie_player', 'video']) {
+        const n = host.querySelector(s);
+        if (!n || !w) continue;
+        const r = Math.round((n.getBoundingClientRect().width / w) * 100) / 100;
+        window.__ctShrink = window.__ctShrink === null ? r : Math.min(window.__ctShrink, r);
+      }
+    }
+    if (performance.now() - t0 < 2500) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}"""
+
+
 def tap_player(page):
     box = safe_eval(page, """() => { const b = document.getElementById('player-container-id').getBoundingClientRect();
         return [b.left + b.width / 2, b.top + b.height / 2]; }""")
@@ -248,6 +270,7 @@ def run_dock_checks(page):
         return
 
     safe_eval(page, STALE_MINI_SIZES)
+    safe_eval(page, SHRINK_WATCH)
     drag(page, -160)
     bar_t = safe_eval(page, "() => window.__ctBarT", "") or ""
     record("(f4a) dock bar moves up with the player while expanding", bool(re.search(r"matrix\(1, 0, 0, 1, 0, -[1-9]", bar_t)), bar_t)
@@ -256,6 +279,9 @@ def run_dock_checks(page):
     if not expanded:
         return
     record("(f5) video fills the player after expanding", wait_true(page, VIDEO_FILLS_PLAYER, 2))
+    time.sleep(1.5)
+    worst = safe_eval(page, "() => window.__ctShrink", None)
+    record("(f5b) player never shrinks back after expanding", worst is not None and worst >= 0.9, f"min ratio={worst}")
     time.sleep(0.5)
     drag(page, 160)
     if not wait_true(page, DOCKED, 3):

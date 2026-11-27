@@ -67,6 +67,10 @@ html.ct-docked #ct-browse, html.ct-browsing #ct-browse { visibility: visible; po
 html.ct-dragging #player-container-id { z-index: 10000 !important; transform-origin: 0 0 !important; will-change: transform; }
 html.ct-dragging #ct-browse { visibility: visible; will-change: opacity; }
 html.ct-dragging #ct-dockbar { will-change: transform, opacity; }
+html.ct-resizing #player-container-id #player,
+html.ct-resizing #movie_player,
+html.ct-resizing #player-container-id .html5-video-container,
+html.ct-resizing #player-container-id video { transition: none !important; }
 `;
 
 const ICONS = {
@@ -80,6 +84,15 @@ let dockBar = null;
 let fullRect = null;
 let gest = null;
 let ticker = 0;
+let resizingTimer = 0;
+
+// YouTube's sticky player animates #movie_player's inline width (transition: 0.2s), so a dock/undock
+// resize would visibly shrink-then-grow and fitPlayer would measure mid-animation sizes.
+function freezeResize() {
+  document.documentElement.classList.add('ct-resizing');
+  clearTimeout(resizingTimer);
+  resizingTimer = setTimeout(() => document.documentElement.classList.remove('ct-resizing'), 2500);
+}
 
 export function isDocked() {
   return document.documentElement.classList.contains('ct-docked');
@@ -262,6 +275,7 @@ export function dock() {
   document.body.appendChild(dockBar);
   prewarmBrowse();
   layoutFrame();
+  freezeResize();
   document.documentElement.classList.add('ct-docked');
   syncBar();
   startTicker();
@@ -314,6 +328,7 @@ export function undock() {
   stopTicker();
   const bar = document.getElementById('ct-dockbar');
   if (bar) bar.remove();
+  if (was) freezeResize();
   html.classList.remove('ct-docked', 'ct-browsing');
   relayout();
   if (!was) return;
