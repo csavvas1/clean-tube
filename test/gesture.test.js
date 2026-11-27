@@ -1,6 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifySwipe, attachSwipe, shouldComplete, rectTransform, fitRect, needsRefit } from '../src/gesture.js';
+import { classifySwipe, attachSwipe, shouldComplete, rectTransform, fitRect, needsRefit, barShift } from '../src/gesture.js';
+
+test('barShift: dock bar rides alongside the moving player', () => {
+  const full = { left: 0, top: 0, width: 390 };
+  const mini = { left: 0, top: 700, width: 160 };
+  assert.equal(barShift('dock', full, mini, 0), -700);
+  assert.equal(barShift('dock', full, mini, 0.5), -350);
+  assert.equal(barShift('dock', full, mini, 1), 0);
+  assert.equal(barShift('undock', mini, full, 0), 0);
+  assert.equal(barShift('undock', mini, full, 0.25), -175);
+  assert.equal(barShift('undock', mini, full, 1), -700);
+});
 
 test('classifySwipe: down', () => {
   assert.equal(classifySwipe(0, 120, 200), 'down');

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean Tube
 // @namespace    https://github.com/csavvas1/clean-tube
-// @version      1.3.4
+// @version      1.3.5
 // @description  Ad-free, app-like m.youtube.com for iPhone Safari
 // @match        *://m.youtube.com/*
 // @run-at       document-start
@@ -815,6 +815,10 @@ ytm-compact-video-renderer:has(a[href^="/shorts"]) { display: none !important; }
     const s = round(1 + (to.width / at.width - 1) * p);
     return `translate3d(${x}px, ${y}px, 0) scale(${s})`;
   }
+  function barShift(mode, from, to, p) {
+    const mini = mode === "dock" ? to : from;
+    return round(from.top + (to.top - from.top) * p - mini.top) || 0;
+  }
   function fitRect(box2, media) {
     if (!media.width || !media.height) return { left: 0, top: 0, width: box2.width, height: box2.height };
     const s = Math.min(box2.width / media.width, box2.height / media.height);
@@ -958,8 +962,11 @@ html.ct-docked #ct-browse { visibility: visible; pointer-events: auto; }
 }
 html.ct-dragging #player-container-id { z-index: 10000 !important; transform-origin: 0 0 !important; will-change: transform; }
 html.ct-dragging #ct-browse { visibility: visible; opacity: var(--ct-o, 1); }
-html.ct-dragging #ct-dockbar { opacity: var(--ct-o, 1); }
-html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity ${ANIM_MS}ms; }
+html.ct-dragging #ct-dockbar {
+  opacity: var(--ct-o, 1); transform: translate3d(0, var(--ct-bar-y, 0px), 0); will-change: transform, opacity;
+}
+html.ct-settling #ct-browse { transition: opacity ${ANIM_MS}ms ${EASE}; }
+html.ct-settling #ct-dockbar { transition: opacity ${ANIM_MS}ms ${EASE}, transform ${ANIM_MS}ms ${EASE}; }
 #ct-dockbar button {
   width: 44px; height: 44px; border: 0; background: transparent; color: #fff; font-size: 20px;
   cursor: pointer; -webkit-tap-highlight-color: transparent;
@@ -1046,23 +1053,49 @@ html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity 
     syncBar();
     relayout();
   }
-  function fitVideo() {
-    if (isDocked()) return;
+  var sizeOf = (n) => n ? [n.offsetWidth, n.offsetHeight] : null;
+  function fitPlayer(tag) {
+    if (isDocked() || gest) return;
+    const host = hostEl();
     const v = findVideo();
-    const box2 = document.getElementById("movie_player");
-    if (!v || !box2 || !box2.offsetWidth) return;
+    if (!host || !v || !host.offsetWidth) return;
+    const w = host.offsetWidth;
+    const fixed = [];
+    for (const sel of ["#player", "#movie_player", ".html5-video-container"]) {
+      const n = host.querySelector(sel);
+      if (!n || !needsRefit(n.offsetWidth, w)) continue;
+      n.style.removeProperty("width");
+      n.style.removeProperty("height");
+      const parent = n.parentElement;
+      if (needsRefit(n.offsetWidth, w) && parent) {
+        n.style.setProperty("width", `${parent.clientWidth}px`);
+        n.style.setProperty("height", `${parent.clientHeight}px`);
+      }
+      fixed.push(sel);
+    }
+    const box2 = host.querySelector("#movie_player") || host;
     const want = fitRect({ width: box2.offsetWidth, height: box2.offsetHeight }, { width: v.videoWidth, height: v.videoHeight });
-    if (!needsRefit(v.offsetWidth, want.width)) return;
-    for (const k of ["width", "height", "left", "top"]) v.style.setProperty(k, `${want[k]}px`);
+    if (needsRefit(v.offsetWidth, want.width)) {
+      for (const k of ["width", "height", "left", "top"]) v.style.setProperty(k, `${want[k]}px`);
+      fixed.push("video");
+    }
+    if (fixed.length) dbg("fit", tag, fixed.join(","));
+    if (tag !== null) {
+      rlog("fit", { at: tag, host: [w, host.offsetHeight], mp: sizeOf(host.querySelector("#movie_player")), v: sizeOf(v), vs: [v.videoWidth, v.videoHeight], fixed });
+    }
   }
   function undock() {
-    dbg("undock", `was=${isDocked()}`);
+    const was = isDocked();
+    dbg("undock", `was=${was}`);
     const bar = document.getElementById("ct-dockbar");
     if (bar) bar.remove();
     document.documentElement.classList.remove("ct-docked");
     relayout();
-    requestAnimationFrame(fitVideo);
-    setTimeout(fitVideo, 300);
+    if (!was) return;
+    fitPlayer("0");
+    requestAnimationFrame(() => fitPlayer(null));
+    for (const ms of [150, 400, 1e3]) setTimeout(() => fitPlayer(null), ms);
+    setTimeout(() => fitPlayer("2000"), 2e3);
   }
   function closeMini() {
     const v = findVideo();
@@ -1087,7 +1120,9 @@ html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity 
   function paint(g, p) {
     g.p = p;
     g.host.style.setProperty("transform", rectTransform(g.from, g.to, p), "important");
-    document.documentElement.style.setProperty("--ct-o", String(g.mode === "dock" ? p : 1 - p));
+    const s = document.documentElement.style;
+    s.setProperty("--ct-o", String(g.mode === "dock" ? p : 1 - p));
+    s.setProperty("--ct-bar-y", `${barShift(g.mode, g.from, g.to, p)}px`);
   }
   function beginGesture(mode) {
     const host = hostEl();
@@ -1142,6 +1177,7 @@ html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity 
       g.host.style.removeProperty("transition");
       html.classList.remove("ct-dragging", "ct-settling");
       html.style.removeProperty("--ct-o");
+      html.style.removeProperty("--ct-bar-y");
       gest = null;
       if (g.mode === "dock") {
         if (complete) dock();
@@ -1286,7 +1322,7 @@ html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity 
     if (new URLSearchParams(location.search).get("cleantube") === "off") return;
     const config = loadConfig(typeof CT_CONFIG !== "undefined" ? CT_CONFIG : void 0);
     const late = document.readyState !== "loading" || !!window.ytInitialPlayerResponse;
-    const version = true ? "1.3.4" : "?";
+    const version = true ? "1.3.5" : "?";
     if (!inFrame()) safe("remotelog", () => startRemoteLog(window, { v: version, ready: document.readyState, late, ipr: !!window.ytInitialPlayerResponse, w: innerWidth, h: innerHeight, os: (navigator.userAgent.match(/OS (\d+[_\d]*)/) || [])[1] || null, wd: !!navigator.webdriver }));
     if (!inFrame()) lateAd = safe("late", () => lateAdVideo(window)) || null;
     if (lateAd) rlog("late-ad");

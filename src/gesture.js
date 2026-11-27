@@ -33,6 +33,12 @@ export function rectTransform(at, to, p) {
   return `translate3d(${x}px, ${y}px, 0) scale(${s})`;
 }
 
+// Vertical offset that keeps the bottom dock bar level with the player's current position.
+export function barShift(mode, from, to, p) {
+  const mini = mode === 'dock' ? to : from;
+  return round(from.top + (to.top - from.top) * p - mini.top) || 0;
+}
+
 // object-fit: contain, centred: where media of the given intrinsic size sits inside box.
 export function fitRect(box, media) {
   if (!media.width || !media.height) return { left: 0, top: 0, width: box.width, height: box.height };

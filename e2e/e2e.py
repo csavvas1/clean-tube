@@ -171,6 +171,8 @@ DRAG = """(dy) => {
   fire('touchmove', y0 + dy / 2, true);
   return new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => {
     const t = host.style.transform;
+    const bar = document.getElementById('ct-dockbar');
+    window.__ctBarT = bar ? getComputedStyle(bar).transform : '';
     fire('touchend', y0 + dy, false);
     res(t);
   })));
@@ -185,9 +187,19 @@ def drag(page, dy):
 
 
 VIDEO_FILLS_PLAYER = """() => {
-  const v = document.querySelector('#player-container-id video');
+  const host = document.getElementById('player-container-id');
+  const v = host && host.querySelector('video');
   const mp = document.getElementById('movie_player');
-  return !!v && !!mp && v.offsetWidth >= 0.9 * mp.offsetWidth && mp.offsetWidth > 200;
+  const w = host ? host.offsetWidth : 0;
+  return !!v && !!mp && w > 200 && mp.offsetWidth >= 0.9 * w && v.offsetWidth >= 0.9 * w;
+}"""
+
+# What the iPhone player leaves behind after a docked resize: inline mini sizes on the player chain.
+STALE_MINI_SIZES = """() => {
+  for (const sel of ['#movie_player', '.html5-video-container', '#player-container-id video']) {
+    const n = document.querySelector(sel);
+    if (n) { n.style.width = '160px'; n.style.height = '90px'; }
+  }
 }"""
 
 
@@ -213,7 +225,10 @@ def run_dock_checks(page):
     if not docked:
         return
 
+    safe_eval(page, STALE_MINI_SIZES)
     drag(page, -160)
+    bar_t = safe_eval(page, "() => window.__ctBarT", "") or ""
+    record("(f4a) dock bar moves up with the player while expanding", bool(re.search(r"matrix\(1, 0, 0, 1, 0, -[1-9]", bar_t)), bar_t)
     expanded = wait_true(page, "() => !document.documentElement.classList.contains('ct-docked')", 2)
     record("(f4) swipe up on mini player expands", expanded and safe_eval(page, SAME_VIDEO, False))
     if not expanded:

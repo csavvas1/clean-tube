@@ -1,7 +1,8 @@
 import { el, addStyle, findVideo, player, currentVideoId } from './util.js';
 import { watchHrefFrom } from './frame.js';
 import { dbg } from './debug.js';
-import { attachSwipe, shouldComplete, rectTransform, fitRect, needsRefit } from './gesture.js';
+import { attachSwipe, shouldComplete, rectTransform, fitRect, needsRefit, barShift } from './gesture.js';
+import { rlog } from './remotelog.js';
 
 const BAR_H = '90px';
 const INSET = 'env(safe-area-inset-bottom, 0px)';
@@ -49,8 +50,11 @@ html.ct-docked #ct-browse { visibility: visible; pointer-events: auto; }
 }
 html.ct-dragging #player-container-id { z-index: 10000 !important; transform-origin: 0 0 !important; will-change: transform; }
 html.ct-dragging #ct-browse { visibility: visible; opacity: var(--ct-o, 1); }
-html.ct-dragging #ct-dockbar { opacity: var(--ct-o, 1); }
-html.ct-settling #ct-browse, html.ct-settling #ct-dockbar { transition: opacity ${ANIM_MS}ms; }
+html.ct-dragging #ct-dockbar {
+  opacity: var(--ct-o, 1); transform: translate3d(0, var(--ct-bar-y, 0px), 0); will-change: transform, opacity;
+}
+html.ct-settling #ct-browse { transition: opacity ${ANIM_MS}ms ${EASE}; }
+html.ct-settling #ct-dockbar { transition: opacity ${ANIM_MS}ms ${EASE}, transform ${ANIM_MS}ms ${EASE}; }
 #ct-dockbar button {
   width: 44px; height: 44px; border: 0; background: transparent; color: #fff; font-size: 20px;
   cursor: pointer; -webkit-tap-highlight-color: transparent;
@@ -135,25 +139,54 @@ export function dock() {
   relayout();
 }
 
-// YouTube sizes the <video> with inline px and can keep the mini size after expanding.
-function fitVideo() {
-  if (isDocked()) return;
+const sizeOf = (n) => (n ? [n.offsetWidth, n.offsetHeight] : null);
+
+// The player resizes itself while docked and keeps those inline mini sizes after expanding,
+// so the chain down to the <video> is restored to the host's width.
+function fitPlayer(tag) {
+  if (isDocked() || gest) return;
+  const host = hostEl();
   const v = findVideo();
-  const box = document.getElementById('movie_player');
-  if (!v || !box || !box.offsetWidth) return;
+  if (!host || !v || !host.offsetWidth) return;
+  const w = host.offsetWidth;
+  const fixed = [];
+  for (const sel of ['#player', '#movie_player', '.html5-video-container']) {
+    const n = host.querySelector(sel);
+    if (!n || !needsRefit(n.offsetWidth, w)) continue;
+    n.style.removeProperty('width');
+    n.style.removeProperty('height');
+    const parent = n.parentElement;
+    if (needsRefit(n.offsetWidth, w) && parent) {
+      n.style.setProperty('width', `${parent.clientWidth}px`);
+      n.style.setProperty('height', `${parent.clientHeight}px`);
+    }
+    fixed.push(sel);
+  }
+  const box = host.querySelector('#movie_player') || host;
   const want = fitRect({ width: box.offsetWidth, height: box.offsetHeight }, { width: v.videoWidth, height: v.videoHeight });
-  if (!needsRefit(v.offsetWidth, want.width)) return;
-  for (const k of ['width', 'height', 'left', 'top']) v.style.setProperty(k, `${want[k]}px`);
+  if (needsRefit(v.offsetWidth, want.width)) {
+    for (const k of ['width', 'height', 'left', 'top']) v.style.setProperty(k, `${want[k]}px`);
+    fixed.push('video');
+  }
+  if (fixed.length) dbg('fit', tag, fixed.join(','));
+  if (tag !== null) {
+    rlog('fit', { at: tag, host: [w, host.offsetHeight], mp: sizeOf(host.querySelector('#movie_player')), v: sizeOf(v), vs: [v.videoWidth, v.videoHeight], fixed });
+  }
 }
 
 export function undock() {
-  dbg('undock', `was=${isDocked()}`);
+  const was = isDocked();
+  dbg('undock', `was=${was}`);
   const bar = document.getElementById('ct-dockbar');
   if (bar) bar.remove();
   document.documentElement.classList.remove('ct-docked');
   relayout();
-  requestAnimationFrame(fitVideo);
-  setTimeout(fitVideo, 300);
+  if (!was) return;
+  fitPlayer('0');
+  requestAnimationFrame(() => fitPlayer(null));
+  // YouTube can re-apply its stale size from a delayed resize handler, so keep checking briefly.
+  for (const ms of [150, 400, 1000]) setTimeout(() => fitPlayer(null), ms);
+  setTimeout(() => fitPlayer('2000'), 2000);
 }
 
 export function closeMini() {
@@ -183,7 +216,9 @@ function miniRect() {
 function paint(g, p) {
   g.p = p;
   g.host.style.setProperty('transform', rectTransform(g.from, g.to, p), 'important');
-  document.documentElement.style.setProperty('--ct-o', String(g.mode === 'dock' ? p : 1 - p));
+  const s = document.documentElement.style;
+  s.setProperty('--ct-o', String(g.mode === 'dock' ? p : 1 - p));
+  s.setProperty('--ct-bar-y', `${barShift(g.mode, g.from, g.to, p)}px`);
 }
 
 // The player is moved with a transform that tracks the finger; the real dock/undock layout swap
@@ -238,6 +273,7 @@ function settle(g, complete) {
     g.host.style.removeProperty('transition');
     html.classList.remove('ct-dragging', 'ct-settling');
     html.style.removeProperty('--ct-o');
+    html.style.removeProperty('--ct-bar-y');
     gest = null;
     if (g.mode === 'dock') {
       if (complete) dock();
