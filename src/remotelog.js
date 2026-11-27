@@ -60,6 +60,11 @@ export function rlog(ev, data) {
   if (active) active.log(ev, data);
 }
 
+// iOS can freeze the page right after hiding, stranding anything still queued.
+export function rflush() {
+  if (active) active.flush();
+}
+
 // Anonymous destination: first path segment on-site, host off-site, never IDs or queries.
 export function pathTag(href, origin) {
   if (!href || typeof href !== 'string') return null;

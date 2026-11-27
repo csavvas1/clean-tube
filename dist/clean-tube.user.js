@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean Tube
 // @namespace    https://github.com/csavvas1/clean-tube
-// @version      1.4.2
+// @version      1.4.3
 // @description  Ad-free, app-like m.youtube.com for iPhone Safari
 // @match        *://m.youtube.com/*
 // @run-at       document-start
@@ -96,6 +96,9 @@ var CT_CONFIG = {
   }
   function rlog(ev, data) {
     if (active) active.log(ev, data);
+  }
+  function rflush() {
+    if (active) active.flush();
   }
   function pathTag(href, origin) {
     if (!href || typeof href !== "string") return null;
@@ -352,7 +355,11 @@ var CT_CONFIG = {
     let pending = null;
     const resume = (v, why) => {
       if (!v.paused || v.ended) return;
-      v.play().then(() => rlog("bg-play", { why, ok: true }), (e) => rlog("bg-play", { why, ok: false, err: e && e.name }));
+      const done = (d) => {
+        rlog("bg-play", { why, h: realHidden(), ...d });
+        rflush();
+      };
+      v.play().then(() => done({ ok: true }), (e) => done({ ok: false, err: e && e.name }));
     };
     const check = (v) => shouldResume({
       ended: v.ended,
@@ -365,16 +372,20 @@ var CT_CONFIG = {
     const state = (v) => ({ h: realHidden(), hid: ago(realHiddenAt), usr: ago(lastUserAt), pm: v.webkitPresentationMode || null });
     const swallow = (e) => {
       if (e.type !== "blur") {
-        rlog("vis", { h: realHidden() });
+        rlog("vis", { h: realHidden(), ip: interrupted ? interrupted.paused : null });
         if (realHidden()) {
           realHiddenAt = Date.now();
           const p = pending;
           pending = null;
-          if (p && resumeOnHide({ paused: p.v.paused, ended: p.v.ended, pausedAt: p.at, now: realHiddenAt, lastUserAt })) {
-            rlog("bg-hide", { ago: ago(p.at), act: "resume" });
-            interrupted = p.v;
-            resume(p.v, "hidden");
+          if (p) {
+            const go = resumeOnHide({ paused: p.v.paused, ended: p.v.ended, pausedAt: p.at, now: realHiddenAt, lastUserAt });
+            rlog("bg-hide", { ago: ago(p.at), usr: ago(lastUserAt), paused: p.v.paused, pm: p.v.webkitPresentationMode || null, act: go ? "resume" : "keep" });
+            if (go) {
+              interrupted = p.v;
+              resume(p.v, "hidden");
+            }
           }
+          rflush();
         } else if (interrupted) {
           const v = interrupted;
           interrupted = null;
@@ -390,6 +401,14 @@ var CT_CONFIG = {
     for (const t of ["touchend", "click", "keydown"]) {
       doc.addEventListener(t, (e) => {
         if (e.isTrusted) lastUserAt = Date.now();
+      }, true);
+    }
+    for (const t of ["play", "playing"]) {
+      doc.addEventListener(t, (e) => {
+        if (e.target && e.target.tagName === "VIDEO" && realHidden()) {
+          rlog("bg-ev", { t, hid: ago(realHiddenAt) });
+          rflush();
+        }
       }, true);
     }
     doc.addEventListener("pause", (e) => {
@@ -1744,7 +1763,7 @@ ytm-app { padding-bottom: ${b + BAR_H}px !important; }`;
     if (new URLSearchParams(location.search).get("cleantube") === "off") return;
     const config = loadConfig(typeof CT_CONFIG !== "undefined" ? CT_CONFIG : void 0);
     const late = document.readyState !== "loading" || !!window.ytInitialPlayerResponse;
-    const version = true ? "1.4.2" : "?";
+    const version = true ? "1.4.3" : "?";
     if (!inFrame()) {
       safe("remotelog", () => {
         const nav = performance.getEntriesByType ? performance.getEntriesByType("navigation")[0] : null;

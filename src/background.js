@@ -1,5 +1,5 @@
 import { player, findVideo } from './util.js';
-import { rlog } from './remotelog.js';
+import { rlog, rflush } from './remotelog.js';
 
 let realHiddenAt = 0;
 let lastUserAt = 0;
@@ -61,7 +61,8 @@ export function installVisibilityOverride(win) {
   let pending = null;
   const resume = (v, why) => {
     if (!v.paused || v.ended) return;
-    v.play().then(() => rlog('bg-play', { why, ok: true }), (e) => rlog('bg-play', { why, ok: false, err: e && e.name }));
+    const done = (d) => { rlog('bg-play', { why, h: realHidden(), ...d }); rflush(); };
+    v.play().then(() => done({ ok: true }), (e) => done({ ok: false, err: e && e.name }));
   };
   const check = (v) => shouldResume({
     ended: v.ended, now: Date.now(), lastUserAt, hidden: realHidden(), hiddenAt: realHiddenAt,
@@ -71,16 +72,17 @@ export function installVisibilityOverride(win) {
 
   const swallow = (e) => {
     if (e.type !== 'blur') {
-      rlog('vis', { h: realHidden() });
+      rlog('vis', { h: realHidden(), ip: interrupted ? interrupted.paused : null });
       if (realHidden()) {
         realHiddenAt = Date.now();
         const p = pending;
         pending = null;
-        if (p && resumeOnHide({ paused: p.v.paused, ended: p.v.ended, pausedAt: p.at, now: realHiddenAt, lastUserAt })) {
-          rlog('bg-hide', { ago: ago(p.at), act: 'resume' });
-          interrupted = p.v;
-          resume(p.v, 'hidden');
+        if (p) {
+          const go = resumeOnHide({ paused: p.v.paused, ended: p.v.ended, pausedAt: p.at, now: realHiddenAt, lastUserAt });
+          rlog('bg-hide', { ago: ago(p.at), usr: ago(lastUserAt), paused: p.v.paused, pm: p.v.webkitPresentationMode || null, act: go ? 'resume' : 'keep' });
+          if (go) { interrupted = p.v; resume(p.v, 'hidden'); }
         }
+        rflush();
       } else if (interrupted) {
         // Back from lock/background: finish any resume iOS deferred.
         const v = interrupted;
@@ -97,6 +99,12 @@ export function installVisibilityOverride(win) {
 
   for (const t of ['touchend', 'click', 'keydown']) {
     doc.addEventListener(t, (e) => { if (e.isTrusted) lastUserAt = Date.now(); }, true);
+  }
+
+  for (const t of ['play', 'playing']) {
+    doc.addEventListener(t, (e) => {
+      if (e.target && e.target.tagName === 'VIDEO' && realHidden()) { rlog('bg-ev', { t, hid: ago(realHiddenAt) }); rflush(); }
+    }, true);
   }
 
   doc.addEventListener('pause', (e) => {

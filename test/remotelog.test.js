@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRemoteLog, dayKey, rlog, pathTag, watchOpens } from '../src/remotelog.js';
+import { createRemoteLog, dayKey, rlog, rflush, pathTag, watchOpens } from '../src/remotelog.js';
 
 function setup() {
   const calls = [];
@@ -58,6 +58,10 @@ test('caps events per page', () => {
 
 test('rlog is a no-op before start', () => {
   assert.doesNotThrow(() => rlog('x'));
+});
+
+test('rflush is a no-op before start', () => {
+  assert.doesNotThrow(() => rflush());
 });
 
 test('pathTag keeps only the first path segment on-site and the host off-site', () => {
