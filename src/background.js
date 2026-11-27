@@ -70,7 +70,31 @@ export function installVisibilityOverride(win) {
   const ago = (t) => Math.min(99999, Date.now() - t);
   const state = (v) => ({ h: realHidden(), hid: ago(realHiddenAt), usr: ago(lastUserAt), pm: v.webkitPresentationMode || null });
 
+  // Diagnostics: locking from native fullscreen pauses without hiding the page; find what tells it from a tap.
+  const focusFn = win.Document.prototype.hasFocus;
+  const realFocus = () => (typeof focusFn === 'function' ? focusFn.call(doc) : null);
+  let blurAt = 0;
+  let probed = null;
+  const probe = (v) => {
+    const at = Date.now();
+    probed = { v, at };
+    let raf = 0;
+    const tick = () => { raf++; if (Date.now() - at < 1000) win.requestAnimationFrame(tick); };
+    win.requestAnimationFrame(tick);
+    setTimeout(() => {
+      rlog('fs-probe', { raf, blur: blurAt >= at - 1000 ? blurAt - at : null, focus: realFocus(), paused: v.paused, pm: v.webkitPresentationMode || null });
+      rflush();
+    }, 1000);
+  };
+  const life = (e) => { rlog('life', { t: e.type, h: realHidden(), focus: realFocus() }); rflush(); };
+  win.addEventListener('pagehide', life, true);
+  win.addEventListener('pageshow', life, true);
+  win.addEventListener('focus', (e) => { if (e.target === win) life(e); }, true);
+  doc.addEventListener('freeze', life, true);
+  doc.addEventListener('resume', life, true);
+
   const swallow = (e) => {
+    if (e.type === 'blur' && e.target === win) { blurAt = Date.now(); life(e); }
     if (e.type !== 'blur') {
       rlog('vis', { h: realHidden(), ip: interrupted ? interrupted.paused : null });
       if (realHidden()) {
@@ -103,7 +127,13 @@ export function installVisibilityOverride(win) {
 
   for (const t of ['play', 'playing']) {
     doc.addEventListener(t, (e) => {
-      if (e.target && e.target.tagName === 'VIDEO' && realHidden()) { rlog('bg-ev', { t, hid: ago(realHiddenAt) }); rflush(); }
+      if (!e.target || e.target.tagName !== 'VIDEO') return;
+      if (realHidden()) { rlog('bg-ev', { t, hid: ago(realHiddenAt) }); rflush(); }
+      if (t === 'play' && probed && probed.v === e.target) {
+        rlog('replay', { after: ago(probed.at), usr: ago(lastUserAt), focus: realFocus(), pm: e.target.webkitPresentationMode || null });
+        rflush();
+        probed = null;
+      }
     }, true);
   }
 
@@ -117,6 +147,7 @@ export function installVisibilityOverride(win) {
     } else if (!v.ended && Date.now() - lastUserAt >= USER_MS) {
       rlog('bg-pause', { ...state(v), act: 'later' });
       pending = { v, at: Date.now() };
+      if (v.webkitPresentationMode === 'fullscreen') probe(v);
       // Visibility may change just after the pause; look again once it has.
       setTimeout(() => {
         if (check(v)) { rlog('bg-pause2', { ...state(v), act: 'resume' }); interrupted = v; resume(v, 'later'); return; }

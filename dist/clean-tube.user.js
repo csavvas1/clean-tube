@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean Tube
 // @namespace    https://github.com/csavvas1/clean-tube
-// @version      1.4.3
+// @version      1.4.4
 // @description  Ad-free, app-like m.youtube.com for iPhone Safari
 // @match        *://m.youtube.com/*
 // @run-at       document-start
@@ -370,7 +370,40 @@ var CT_CONFIG = {
     });
     const ago = (t) => Math.min(99999, Date.now() - t);
     const state = (v) => ({ h: realHidden(), hid: ago(realHiddenAt), usr: ago(lastUserAt), pm: v.webkitPresentationMode || null });
+    const focusFn = win.Document.prototype.hasFocus;
+    const realFocus = () => typeof focusFn === "function" ? focusFn.call(doc) : null;
+    let blurAt = 0;
+    let probed = null;
+    const probe2 = (v) => {
+      const at = Date.now();
+      probed = { v, at };
+      let raf = 0;
+      const tick = () => {
+        raf++;
+        if (Date.now() - at < 1e3) win.requestAnimationFrame(tick);
+      };
+      win.requestAnimationFrame(tick);
+      setTimeout(() => {
+        rlog("fs-probe", { raf, blur: blurAt >= at - 1e3 ? blurAt - at : null, focus: realFocus(), paused: v.paused, pm: v.webkitPresentationMode || null });
+        rflush();
+      }, 1e3);
+    };
+    const life = (e) => {
+      rlog("life", { t: e.type, h: realHidden(), focus: realFocus() });
+      rflush();
+    };
+    win.addEventListener("pagehide", life, true);
+    win.addEventListener("pageshow", life, true);
+    win.addEventListener("focus", (e) => {
+      if (e.target === win) life(e);
+    }, true);
+    doc.addEventListener("freeze", life, true);
+    doc.addEventListener("resume", life, true);
     const swallow = (e) => {
+      if (e.type === "blur" && e.target === win) {
+        blurAt = Date.now();
+        life(e);
+      }
       if (e.type !== "blur") {
         rlog("vis", { h: realHidden(), ip: interrupted ? interrupted.paused : null });
         if (realHidden()) {
@@ -405,9 +438,15 @@ var CT_CONFIG = {
     }
     for (const t of ["play", "playing"]) {
       doc.addEventListener(t, (e) => {
-        if (e.target && e.target.tagName === "VIDEO" && realHidden()) {
+        if (!e.target || e.target.tagName !== "VIDEO") return;
+        if (realHidden()) {
           rlog("bg-ev", { t, hid: ago(realHiddenAt) });
           rflush();
+        }
+        if (t === "play" && probed && probed.v === e.target) {
+          rlog("replay", { after: ago(probed.at), usr: ago(lastUserAt), focus: realFocus(), pm: e.target.webkitPresentationMode || null });
+          rflush();
+          probed = null;
         }
       }, true);
     }
@@ -421,6 +460,7 @@ var CT_CONFIG = {
       } else if (!v.ended && Date.now() - lastUserAt >= USER_MS) {
         rlog("bg-pause", { ...state(v), act: "later" });
         pending = { v, at: Date.now() };
+        if (v.webkitPresentationMode === "fullscreen") probe2(v);
         setTimeout(() => {
           if (check(v)) {
             rlog("bg-pause2", { ...state(v), act: "resume" });
@@ -1763,7 +1803,7 @@ ytm-app { padding-bottom: ${b + BAR_H}px !important; }`;
     if (new URLSearchParams(location.search).get("cleantube") === "off") return;
     const config = loadConfig(typeof CT_CONFIG !== "undefined" ? CT_CONFIG : void 0);
     const late = document.readyState !== "loading" || !!window.ytInitialPlayerResponse;
-    const version = true ? "1.4.3" : "?";
+    const version = true ? "1.4.4" : "?";
     if (!inFrame()) {
       safe("remotelog", () => {
         const nav = performance.getEntriesByType ? performance.getEntriesByType("navigation")[0] : null;
