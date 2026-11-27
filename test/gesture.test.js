@@ -1,6 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifySwipe, attachSwipe, shouldComplete, rectTransform, fitRect, needsRefit, barShift } from '../src/gesture.js';
+import { classifySwipe, attachSwipe, shouldComplete, rectTransform, fitRect, needsRefit, barShift, settleMs } from '../src/gesture.js';
+
+test('settleMs: flicks land at finger speed, slow releases use the full duration, clamped', () => {
+  assert.equal(settleMs(600, 0), 260);
+  assert.equal(settleMs(300, 1.5), 200);
+  assert.equal(settleMs(300, -1.5), 200);
+  assert.equal(settleMs(50, 0), 140);
+  assert.equal(settleMs(2000, 3), 260);
+});
 
 test('barShift: dock bar rides alongside the moving player', () => {
   const full = { left: 0, top: 0, width: 390 };

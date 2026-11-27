@@ -47,9 +47,13 @@ export function startRemoteLog(win, meta) {
   active = createRemoteLog({ fetch: f, url: LOG_URL });
   active.log('boot', meta);
   win.addEventListener('pagehide', active.flush);
-  win.document.addEventListener('visibilitychange', () => {
-    if (win.document.visibilityState === 'hidden') active.flush();
-  });
+  // The visibility override swallows this event and fakes the state, so read the prototype getter at window capture.
+  const desc = win.Document && Object.getOwnPropertyDescriptor(win.Document.prototype, 'hidden');
+  const doc = win.document;
+  win.addEventListener('visibilitychange', () => {
+    const hidden = desc && desc.get ? desc.get.call(doc) : doc.hidden;
+    if (hidden) active.flush();
+  }, true);
 }
 
 export function rlog(ev, data) {

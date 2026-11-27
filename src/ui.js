@@ -1,4 +1,5 @@
 import { addStyle } from './util.js';
+import { rlog } from './remotelog.js';
 
 const APP_LINK = 'a[href^="vnd.youtube"]';
 
@@ -58,9 +59,25 @@ export function lockViewport(content) {
   return [...parts, 'maximum-scale=1', 'user-scalable=no'].join(', ');
 }
 
+let bannerMetaAtStart = null;
+
+// Compact, anonymous description of what sits at the top of the screen.
+export function topElements(doc, win) {
+  if (typeof doc.elementsFromPoint !== 'function') return null;
+  const out = {};
+  for (const y of [10, 40, 70]) {
+    out[y] = doc.elementsFromPoint(win.innerWidth / 2, y).slice(0, 4).map((el) => {
+      const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/)[0] : '';
+      return `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}${cls ? `.${cls.slice(0, 30)}` : ''}`;
+    });
+  }
+  return out;
+}
+
 // Runs at document-start: Safari reads the smart app banner meta during parsing.
 export function blockAppPrompts(doc) {
   const strip = (root) => root.querySelectorAll('meta[name="apple-itunes-app" i]').forEach((m) => m.remove());
+  bannerMetaAtStart = !!doc.querySelector('meta[name="apple-itunes-app" i]');
   strip(doc);
   const mo = new MutationObserver((recs) => {
     for (const r of recs) for (const n of r.addedNodes) if (isAppBanner(n)) n.remove();
@@ -85,4 +102,7 @@ export function installUi(config) {
   for (const t of ['gesturestart', 'gesturechange']) {
     document.addEventListener(t, (e) => e.preventDefault(), { passive: false });
   }
+  setTimeout(() => {
+    try { rlog('banner', { meta: bannerMetaAtStart, top: topElements(document, window) }); } catch { /* diagnostics only */ }
+  }, 3000);
 }

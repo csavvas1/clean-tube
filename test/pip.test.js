@@ -1,6 +1,50 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeFullscreenTarget, preferNativeFullscreen } from '../src/pip.js';
+import { nativeFullscreenTarget, preferNativeFullscreen, guardPip } from '../src/pip.js';
+
+function fakePipWin() {
+  const log = [];
+  const listeners = {};
+  function HTMLVideoElement() { this.tagName = 'VIDEO'; this.webkitPresentationMode = 'inline'; }
+  HTMLVideoElement.prototype.webkitSetPresentationMode = function (m) { log.push(`set:${m}`); this.webkitPresentationMode = m; };
+  HTMLVideoElement.prototype.webkitExitFullscreen = function () { log.push('exitFs'); };
+  function Document() {}
+  Document.prototype.exitPictureInPicture = function () { log.push('exitPip'); return Promise.resolve(); };
+  const v = new HTMLVideoElement();
+  const document = Object.assign(new Document(), { querySelectorAll: () => [v] });
+  const win = {
+    HTMLVideoElement, Document, document,
+    addEventListener: (t, fn, cap) => { if (cap) (listeners[t] ||= []).push(fn); },
+  };
+  const fire = (type) => {
+    let stopped = false;
+    for (const fn of listeners[type] || []) fn({ type, target: v, stopImmediatePropagation: () => { stopped = true; } });
+    return stopped;
+  };
+  return { win, v, document, log, fire };
+}
+
+test('guardPip: refuses exits from PiP but allows them otherwise', async () => {
+  const { win, v, document, log } = fakePipWin();
+  guardPip(win);
+  v.webkitExitFullscreen();
+  v.webkitSetPresentationMode('picture-in-picture');
+  v.webkitSetPresentationMode('inline');
+  v.webkitExitFullscreen();
+  await document.exitPictureInPicture();
+  assert.deepEqual(log, ['exitFs', 'set:picture-in-picture']);
+  assert.equal(v.webkitPresentationMode, 'picture-in-picture');
+});
+
+test('guardPip: hides fullscreen-end events from the page only while in PiP', () => {
+  const { win, v, fire } = fakePipWin();
+  guardPip(win);
+  assert.equal(fire('webkitendfullscreen'), false);
+  v.webkitPresentationMode = 'picture-in-picture';
+  assert.equal(fire('webkitendfullscreen'), true);
+  assert.equal(fire('webkitpresentationmodechanged'), true);
+  assert.equal(fire('leavepictureinpicture'), false);
+});
 
 const webkitVideo = (log = []) => ({
   tagName: 'VIDEO',

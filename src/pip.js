@@ -1,4 +1,9 @@
 import { dbg, debugEnabled, describe } from './debug.js';
+import { rlog } from './remotelog.js';
+
+const PIP = 'picture-in-picture';
+const inPip = (v) => !!v && v.webkitPresentationMode === PIP;
+const SWALLOW = new Set(['webkitpresentationmodechanged', 'webkitendfullscreen', 'enterpictureinpicture']);
 
 const guarded = new WeakSet();
 
@@ -69,5 +74,46 @@ export function preferNativeFullscreen(win) {
       }
       return orig.apply(this, args);
     };
+  }
+}
+
+// YouTube reacts to fullscreen ending (the swipe-home hand-off to PiP) by pulling the video back inline,
+// which closes the PiP window. Hide those events from it and refuse its exit calls while in PiP.
+export function guardPip(win) {
+  const vproto = win.HTMLVideoElement && win.HTMLVideoElement.prototype;
+  if (vproto && typeof vproto.webkitSetPresentationMode === 'function') {
+    const set = vproto.webkitSetPresentationMode;
+    vproto.webkitSetPresentationMode = function (mode) {
+      if (inPip(this) && mode !== PIP) { rlog('pip-block', { call: 'setMode', to: mode }); return undefined; }
+      return set.call(this, mode);
+    };
+  }
+  if (vproto && typeof vproto.webkitExitFullscreen === 'function') {
+    const exit = vproto.webkitExitFullscreen;
+    vproto.webkitExitFullscreen = function () {
+      if (inPip(this)) { rlog('pip-block', { call: 'exitFs' }); return undefined; }
+      return exit.call(this);
+    };
+  }
+  const dproto = win.Document && win.Document.prototype;
+  if (dproto && typeof dproto.exitPictureInPicture === 'function') {
+    const exitPip = dproto.exitPictureInPicture;
+    dproto.exitPictureInPicture = function () {
+      const vids = this.querySelectorAll ? this.querySelectorAll('video') : [];
+      if (Array.prototype.some.call(vids, inPip)) { rlog('pip-block', { call: 'exitPip' }); return Promise.resolve(); }
+      return exitPip.call(this);
+    };
+  }
+
+  const hiddenDesc = dproto && Object.getOwnPropertyDescriptor(dproto, 'hidden');
+  const realHidden = () => (hiddenDesc && hiddenDesc.get && win.document ? hiddenDesc.get.call(win.document) : null);
+  const onEvent = (e) => {
+    const v = e.target;
+    if (!v || v.tagName !== 'VIDEO') return;
+    rlog('pm', { t: e.type, m: v.webkitPresentationMode || null, h: realHidden() });
+    if (inPip(v) && SWALLOW.has(e.type)) e.stopImmediatePropagation();
+  };
+  for (const t of ['webkitpresentationmodechanged', 'webkitbeginfullscreen', 'webkitendfullscreen', 'enterpictureinpicture', 'leavepictureinpicture']) {
+    win.addEventListener(t, onEvent, true);
   }
 }

@@ -211,6 +211,28 @@ def tap_player(page):
         time.sleep(0.4)
 
 
+def tap_el(page, sel):
+    box = safe_eval(page, f"""() => {{ const n = document.querySelector('{sel}'); if (!n) return null;
+        const b = n.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }}""")
+    if box:
+        page.touchscreen.tap(box[0], box[1])
+        time.sleep(0.3)
+
+
+MINI_GEOMETRY = """() => {
+  const f = document.getElementById('ct-browse');
+  const nav = f && f.contentDocument && f.contentDocument.querySelector('ytm-pivot-bar-renderer');
+  if (!nav) return null;
+  const off = f.getBoundingClientRect().top;
+  return { navTop: nav.getBoundingClientRect().top + off,
+    host: document.getElementById('player-container-id').getBoundingClientRect().bottom,
+    bar: document.getElementById('ct-dockbar').getBoundingClientRect().bottom };
+}"""
+
+MINI_ABOVE_NAV = f"""() => {{ const g = ({MINI_GEOMETRY})();
+  return !!g && g.bar <= g.navTop + 1 && g.host <= g.navTop + 1; }}"""
+
+
 def run_dock_checks(page):
     if not safe_eval(page, "() => !!document.getElementById('ct-dock')", False):
         record("(f) mini player", None, "(disabled in config)")
@@ -241,6 +263,19 @@ def run_dock_checks(page):
         return
     time.sleep(0.5)
 
+    record("(f7) mini player sits above the bottom nav bar", wait_true(page, MINI_ABOVE_NAV, 3),
+           str(safe_eval(page, MINI_GEOMETRY, "")))
+
+    playing = wait_true(page, "() => document.getElementById('ct-dock-play').hasAttribute('data-playing')", 3)
+    tap_el(page, "#ct-dock-play")
+    paused = wait_true(page, """() => document.querySelector('#player-container-id video').paused
+        && !document.getElementById('ct-dock-play').hasAttribute('data-playing')""", 3)
+    tap_el(page, "#ct-dock-play")
+    resumed = wait_true(page, """() => !document.querySelector('#player-container-id video').paused
+        && document.getElementById('ct-dock-play').hasAttribute('data-playing')""", 3)
+    record("(f8) dock play button toggles and shows the video state", playing and paused and resumed,
+           f"playing={playing} paused={paused} resumed={resumed}")
+
     frame = page.query_selector("#ct-browse").content_frame()
     for q in ["music", "news", "cooking"]:
         frame.goto(f"https://m.youtube.com/results?search_query={q}", wait_until="domcontentloaded")
@@ -257,6 +292,24 @@ def run_dock_checks(page):
     safe_eval(page, KICK)
     record("(f3) tap in frame opens video full-size", navigated and wait_true(
         page, "() => { const v = document.querySelector('video'); return v && v.currentTime > 0.5; }", 10))
+    if not navigated:
+        return
+
+    time.sleep(1)
+    tap_player(page)
+    drag(page, 160)
+    if not wait_true(page, DOCKED, 3):
+        record("(f6) close mini player returns to browsing", False, "re-dock failed")
+        return
+    time.sleep(0.5)
+    tap_el(page, "#ct-dock-close")
+    closed = wait_true(page, """() => {
+        const h = document.documentElement.classList;
+        const f = document.getElementById('ct-browse');
+        return !h.contains('ct-docked') && h.contains('ct-browsing') && !!f
+          && getComputedStyle(f).visibility !== 'hidden' && location.pathname !== '/watch'; }""", 6)
+    record("(f6) close mini player returns to browsing", closed,
+           str(safe_eval(page, "() => [location.pathname, document.documentElement.className]", "")))
 
 
 def run_late_check(browser, dev):

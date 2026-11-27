@@ -3,13 +3,13 @@ import { safe, onReady, findVideo, player, currentVideoId, waitFor } from './uti
 import { installHooks, lateAdVideo } from './hooks.js';
 import { installVisibilityOverride, setupMediaSession } from './background.js';
 import { startAdSkip } from './adskip.js';
-import { enablePip, preferNativeFullscreen } from './pip.js';
+import { enablePip, preferNativeFullscreen, guardPip } from './pip.js';
 import { maxQuality } from './quality.js';
 import { attachSponsorBlock } from './sponsorblock.js';
 import { installUi, blockAppPrompts } from './ui.js';
 import { startFrameMode } from './frame.js';
 import { dbg, describe, installTouchProbe, showBadge, flushDebug } from './debug.js';
-import { initMiniPlayer, undock, isDocked, prewarmBrowse, attachDockGestures } from './miniplayer.js';
+import { initMiniPlayer, undock, isDocked, isBrowsing, prewarmBrowse, attachDockGestures } from './miniplayer.js';
 import { startRemoteLog, rlog } from './remotelog.js';
 
 let lateAd = null;
@@ -50,6 +50,8 @@ async function onWatchPage(config, version) {
     if (isDocked()) undock();
     return;
   }
+  // Back-navigating onto a watch page from the closed-mini browse view shows the player again.
+  if (isBrowsing()) undock();
   badge(version);
   const video = await waitFor(findVideo, 15000, 250);
   if (!video || currentVideoId() !== id) { rlog('no-video'); return; }
@@ -120,7 +122,10 @@ function run() {
     safe('flushdebug', flushDebug);
     safe('touchprobe', () => installTouchProbe(document));
   });
-  if (config.autoPip) safe('fullscreen', () => preferNativeFullscreen(window));
+  if (config.autoPip) {
+    safe('fullscreen', () => preferNativeFullscreen(window));
+    safe('pipguard', () => guardPip(window));
+  }
   safe('visibility', () => installVisibilityOverride(window));
   safe('adskip', () => startAdSkip());
   if (config.miniPlayer) onReady(() => safe('miniplayer', () => initMiniPlayer()));

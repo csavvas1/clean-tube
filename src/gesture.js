@@ -23,6 +23,12 @@ export function shouldComplete(p, v) {
   return p >= COMPLETE_P || (p > 0.05 && v >= FLICK_V);
 }
 
+// Finish at the finger's speed so a flick doesn't slow down on release.
+export function settleMs(remainingPx, v, max = 260) {
+  const ms = Math.abs(remainingPx) / Math.max(Math.abs(v || 0), 0.8);
+  return Math.round(Math.min(max, Math.max(140, ms)));
+}
+
 const round = (n) => Math.round(n * 1000) / 1000;
 
 // Transform for an element laid out at `at` (transform-origin top left) to appear p of the way to `to`.
