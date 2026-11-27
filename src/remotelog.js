@@ -59,3 +59,30 @@ export function startRemoteLog(win, meta) {
 export function rlog(ev, data) {
   if (active) active.log(ev, data);
 }
+
+// Anonymous destination: first path segment on-site, host off-site, never IDs or queries.
+export function pathTag(href, origin) {
+  if (!href || typeof href !== 'string') return null;
+  let u;
+  try { u = new URL(href, origin); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol)) return u.protocol;
+  if (u.origin !== origin) return u.host;
+  const seg = u.pathname.split('/')[1] || '';
+  return `/${seg.startsWith('@') ? '@' : seg}`;
+}
+
+export function watchOpens(win, where, log) {
+  const origin = win.location.origin;
+  if (typeof win.open === 'function') {
+    const open = win.open;
+    win.open = function (url, target, ...rest) {
+      log('open', { to: pathTag(url == null ? '' : String(url), origin), tgt: target || null, in: where });
+      return open.call(this, url, target, ...rest);
+    };
+  }
+  win.document.addEventListener('click', (e) => {
+    const a = e.target && typeof e.target.closest === 'function' ? e.target.closest('a[href]') : null;
+    if (!a || !a.target || a.target === '_self') return;
+    log('blank-link', { to: pathTag(a.getAttribute('href'), origin), tgt: a.target, in: where });
+  }, true);
+}

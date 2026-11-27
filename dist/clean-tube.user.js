@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean Tube
 // @namespace    https://github.com/csavvas1/clean-tube
-// @version      1.4.0
+// @version      1.4.1
 // @description  Ad-free, app-like m.youtube.com for iPhone Safari
 // @match        *://m.youtube.com/*
 // @run-at       document-start
@@ -96,6 +96,34 @@ var CT_CONFIG = {
   }
   function rlog(ev, data) {
     if (active) active.log(ev, data);
+  }
+  function pathTag(href, origin) {
+    if (!href || typeof href !== "string") return null;
+    let u;
+    try {
+      u = new URL(href, origin);
+    } catch {
+      return null;
+    }
+    if (!/^https?:$/.test(u.protocol)) return u.protocol;
+    if (u.origin !== origin) return u.host;
+    const seg = u.pathname.split("/")[1] || "";
+    return `/${seg.startsWith("@") ? "@" : seg}`;
+  }
+  function watchOpens(win, where, log) {
+    const origin = win.location.origin;
+    if (typeof win.open === "function") {
+      const open = win.open;
+      win.open = function(url, target, ...rest) {
+        log("open", { to: pathTag(url == null ? "" : String(url), origin), tgt: target || null, in: where });
+        return open.call(this, url, target, ...rest);
+      };
+    }
+    win.document.addEventListener("click", (e) => {
+      const a = e.target && typeof e.target.closest === "function" ? e.target.closest("a[href]") : null;
+      if (!a || !a.target || a.target === "_self") return;
+      log("blank-link", { to: pathTag(a.getAttribute("href"), origin), tgt: a.target, in: where });
+    }, true);
   }
 
   // src/util.js
@@ -316,9 +344,9 @@ var CT_CONFIG = {
     } catch (e) {
     }
     let interrupted = null;
-    const resume = (v) => {
-      if (v.paused && !v.ended) v.play().catch(() => {
-      });
+    const resume = (v, why) => {
+      if (!v.paused || v.ended) return;
+      v.play().then(() => rlog("bg-play", { why, ok: true }), (e) => rlog("bg-play", { why, ok: false, err: e && e.name }));
     };
     const check = (v) => shouldResume({
       ended: v.ended,
@@ -327,14 +355,17 @@ var CT_CONFIG = {
       hidden: realHidden(),
       hiddenAt: realHiddenAt
     });
+    const ago = (t) => Math.min(99999, Date.now() - t);
+    const state = (v) => ({ h: realHidden(), hid: ago(realHiddenAt), usr: ago(lastUserAt), pm: v.webkitPresentationMode || null });
     const swallow = (e) => {
       if (e.type !== "blur") {
+        rlog("vis", { h: realHidden() });
         if (realHidden()) {
           realHiddenAt = Date.now();
         } else if (interrupted) {
           const v = interrupted;
           interrupted = null;
-          if (Date.now() - lastUserAt >= USER_MS) resume(v);
+          if (Date.now() - lastUserAt >= USER_MS) resume(v, "return");
         }
       }
       if (e.type === "blur" && e.target !== win) return;
@@ -352,22 +383,28 @@ var CT_CONFIG = {
       const v = e.target;
       if (!v || v.tagName !== "VIDEO") return;
       if (check(v)) {
+        rlog("bg-pause", { ...state(v), act: "resume" });
         interrupted = v;
-        resume(v);
+        resume(v, "pause");
       } else if (!v.ended && Date.now() - lastUserAt >= USER_MS) {
+        rlog("bg-pause", { ...state(v), act: "later" });
         setTimeout(() => {
           if (check(v)) {
+            rlog("bg-pause2", { ...state(v), act: "resume" });
             interrupted = v;
-            resume(v);
+            resume(v, "later");
             return;
           }
+          rlog("bg-pause2", { ...state(v), act: "keep" });
           const yes = youThereButton(doc);
           if (yes) {
             yes.click();
-            resume(v);
+            resume(v, "youthere");
             rlog("youthere");
           }
         }, 500);
+      } else {
+        rlog("bg-pause", { ...state(v), act: v.ended ? "ended" : "user" });
       }
     }, true);
   }
@@ -1693,8 +1730,36 @@ ytm-app { padding-bottom: ${b + BAR_H}px !important; }`;
     if (new URLSearchParams(location.search).get("cleantube") === "off") return;
     const config = loadConfig(typeof CT_CONFIG !== "undefined" ? CT_CONFIG : void 0);
     const late = document.readyState !== "loading" || !!window.ytInitialPlayerResponse;
-    const version = true ? "1.4.0" : "?";
-    if (!inFrame()) safe("remotelog", () => startRemoteLog(window, { v: version, ready: document.readyState, late, ipr: !!window.ytInitialPlayerResponse, w: innerWidth, h: innerHeight, os: (navigator.userAgent.match(/OS (\d+[_\d]*)/) || [])[1] || null, wd: !!navigator.webdriver }));
+    const version = true ? "1.4.1" : "?";
+    if (!inFrame()) {
+      safe("remotelog", () => {
+        const nav = performance.getEntriesByType ? performance.getEntriesByType("navigation")[0] : null;
+        let op = false;
+        try {
+          op = !!window.opener;
+        } catch {
+          op = true;
+        }
+        startRemoteLog(window, {
+          v: version,
+          ready: document.readyState,
+          late,
+          ipr: !!window.ytInitialPlayerResponse,
+          w: innerWidth,
+          h: innerHeight,
+          os: (navigator.userAgent.match(/OS (\d+[_\d]*)/) || [])[1] || null,
+          wd: !!navigator.webdriver,
+          nt: nav && nav.type || null,
+          hl: history.length,
+          op,
+          ref: pathTag(document.referrer, location.origin)
+        });
+        watchOpens(window, "top", rlog);
+        window.addEventListener("message", (e) => {
+          if (e.origin === location.origin && e.data && e.data.ct === "log") rlog(String(e.data.ev), e.data.d);
+        });
+      });
+    }
     if (!inFrame()) lateAd = safe("late", () => lateAdVideo(window)) || null;
     if (lateAd) rlog("late-ad");
     safe("hooks", () => installHooks(window));
@@ -1706,7 +1771,10 @@ ytm-app { padding-bottom: ${b + BAR_H}px !important; }`;
         ours = !!window.frameElement && window.frameElement.id === "ct-browse";
       } catch {
       }
-      if (ours) safe("frame", () => startFrameMode(window));
+      if (ours) {
+        safe("frame", () => startFrameMode(window));
+        safe("frameopens", () => watchOpens(window, "frame", (ev, d) => window.parent.postMessage({ ct: "log", ev, d }, location.origin)));
+      }
       return;
     }
     badgeNote = `${late ? " \xB7 late" : ""}${lateAd ? " \xB7 reloading ad-free" : ""}`;

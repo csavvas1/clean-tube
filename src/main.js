@@ -10,7 +10,7 @@ import { installUi, blockAppPrompts } from './ui.js';
 import { startFrameMode } from './frame.js';
 import { dbg, describe, installTouchProbe, showBadge, flushDebug } from './debug.js';
 import { initMiniPlayer, undock, isDocked, isBrowsing, prewarmBrowse, attachDockGestures } from './miniplayer.js';
-import { startRemoteLog, rlog } from './remotelog.js';
+import { startRemoteLog, rlog, pathTag, watchOpens } from './remotelog.js';
 
 let lateAd = null;
 let badgeNote = '';
@@ -101,7 +101,22 @@ function run() {
 
   const late = document.readyState !== 'loading' || !!window.ytInitialPlayerResponse;
   const version = typeof CT_VERSION !== 'undefined' ? CT_VERSION : '?';
-  if (!inFrame()) safe('remotelog', () => startRemoteLog(window, { v: version, ready: document.readyState, late, ipr: !!window.ytInitialPlayerResponse, w: innerWidth, h: innerHeight, os: (navigator.userAgent.match(/OS (\d+[_\d]*)/) || [])[1] || null, wd: !!navigator.webdriver }));
+  if (!inFrame()) {
+    safe('remotelog', () => {
+      const nav = performance.getEntriesByType ? performance.getEntriesByType('navigation')[0] : null;
+      let op = false;
+      try { op = !!window.opener; } catch { op = true; }
+      startRemoteLog(window, {
+        v: version, ready: document.readyState, late, ipr: !!window.ytInitialPlayerResponse, w: innerWidth, h: innerHeight,
+        os: (navigator.userAgent.match(/OS (\d+[_\d]*)/) || [])[1] || null, wd: !!navigator.webdriver,
+        nt: (nav && nav.type) || null, hl: history.length, op, ref: pathTag(document.referrer, location.origin),
+      });
+      watchOpens(window, 'top', rlog);
+      window.addEventListener('message', (e) => {
+        if (e.origin === location.origin && e.data && e.data.ct === 'log') rlog(String(e.data.ev), e.data.d);
+      });
+    });
+  }
   if (!inFrame()) lateAd = safe('late', () => lateAdVideo(window)) || null;
   if (lateAd) rlog('late-ad');
   safe('hooks', () => installHooks(window));
@@ -111,7 +126,10 @@ function run() {
   if (inFrame()) {
     let ours = false;
     try { ours = !!window.frameElement && window.frameElement.id === 'ct-browse'; } catch { /* cross-origin */ }
-    if (ours) safe('frame', () => startFrameMode(window));
+    if (ours) {
+      safe('frame', () => startFrameMode(window));
+      safe('frameopens', () => watchOpens(window, 'frame', (ev, d) => window.parent.postMessage({ ct: 'log', ev, d }, location.origin)));
+    }
     return;
   }
 

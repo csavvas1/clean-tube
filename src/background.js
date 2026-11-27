@@ -50,20 +50,26 @@ export function installVisibilityOverride(win) {
   try { doc.hasFocus = () => true; } catch (e) { /* ignore */ }
 
   let interrupted = null;
-  const resume = (v) => { if (v.paused && !v.ended) v.play().catch(() => {}); };
+  const resume = (v, why) => {
+    if (!v.paused || v.ended) return;
+    v.play().then(() => rlog('bg-play', { why, ok: true }), (e) => rlog('bg-play', { why, ok: false, err: e && e.name }));
+  };
   const check = (v) => shouldResume({
     ended: v.ended, now: Date.now(), lastUserAt, hidden: realHidden(), hiddenAt: realHiddenAt,
   });
+  const ago = (t) => Math.min(99999, Date.now() - t);
+  const state = (v) => ({ h: realHidden(), hid: ago(realHiddenAt), usr: ago(lastUserAt), pm: v.webkitPresentationMode || null });
 
   const swallow = (e) => {
     if (e.type !== 'blur') {
+      rlog('vis', { h: realHidden() });
       if (realHidden()) {
         realHiddenAt = Date.now();
       } else if (interrupted) {
         // Back from lock/background: finish any resume iOS deferred.
         const v = interrupted;
         interrupted = null;
-        if (Date.now() - lastUserAt >= USER_MS) resume(v);
+        if (Date.now() - lastUserAt >= USER_MS) resume(v, 'return');
       }
     }
     if (e.type === 'blur' && e.target !== win) return;
@@ -81,15 +87,20 @@ export function installVisibilityOverride(win) {
     const v = e.target;
     if (!v || v.tagName !== 'VIDEO') return;
     if (check(v)) {
+      rlog('bg-pause', { ...state(v), act: 'resume' });
       interrupted = v;
-      resume(v);
+      resume(v, 'pause');
     } else if (!v.ended && Date.now() - lastUserAt >= USER_MS) {
+      rlog('bg-pause', { ...state(v), act: 'later' });
       // Visibility may change just after the pause; look again once it has.
       setTimeout(() => {
-        if (check(v)) { interrupted = v; resume(v); return; }
+        if (check(v)) { rlog('bg-pause2', { ...state(v), act: 'resume' }); interrupted = v; resume(v, 'later'); return; }
+        rlog('bg-pause2', { ...state(v), act: 'keep' });
         const yes = youThereButton(doc);
-        if (yes) { yes.click(); resume(v); rlog('youthere'); }
+        if (yes) { yes.click(); resume(v, 'youthere'); rlog('youthere'); }
       }, 500);
+    } else {
+      rlog('bg-pause', { ...state(v), act: v.ended ? 'ended' : 'user' });
     }
   }, true);
 }
