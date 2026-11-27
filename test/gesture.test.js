@@ -31,11 +31,18 @@ test('classifySwipe: side (both directions)', () => {
   assert.equal(classifySwipe(-120, 20, 200), 'side');
 });
 
-test('classifySwipe: rejects short, diagonal, upward and slow swipes', () => {
+test('classifySwipe: up', () => {
+  assert.equal(classifySwipe(0, -120, 200), 'up');
+  assert.equal(classifySwipe(-30, -100, 300), 'up');
+});
+
+test('classifySwipe: rejects short, diagonal and slow swipes', () => {
   assert.equal(classifySwipe(0, 50, 200), null);
+  assert.equal(classifySwipe(0, -50, 200), null);
   assert.equal(classifySwipe(90, 90, 200), null);
-  assert.equal(classifySwipe(0, -150, 200), null);
+  assert.equal(classifySwipe(90, -90, 200), null);
   assert.equal(classifySwipe(0, 150, 1200), null);
+  assert.equal(classifySwipe(0, -150, 1200), null);
 });
 
 function fakeTarget() {
@@ -63,6 +70,18 @@ test('attachSwipe: passive touch listeners, fires onDown / onSide', () => {
   t.fire('touchstart', { touches: [touch(100, 100)] });
   t.fire('touchend', { changedTouches: [touch(102, 110)] });
   assert.deepEqual(calls, ['down', 'side']);
+});
+
+test('attachSwipe: fires onUp for an upward swipe and blocks the page scroll it would cause', () => {
+  const t = fakeTarget();
+  const calls = [];
+  attachSwipe(t, { onUp: () => calls.push('up'), onDown: () => calls.push('down') });
+  let prevented = 0;
+  t.fire('touchstart', { touches: [touch(100, 300)] });
+  t.fire('touchmove', { touches: [touch(100, 290)], cancelable: true, preventDefault: () => { prevented++; } });
+  t.fire('touchend', { changedTouches: [touch(102, 160)], touches: [] });
+  assert.deepEqual(calls, ['up']);
+  assert.equal(prevented, 1);
 });
 
 test('attachSwipe: target listeners use capture so player overlays that stop propagation cannot swallow the swipe', () => {

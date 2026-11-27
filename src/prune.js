@@ -5,6 +5,7 @@ export const AD_RENDERERS = new Set([
   'promotedSparklesWebRenderer',
   'promotedVideoRenderer',
   'compactPromotedVideoRenderer',
+  'youThereRenderer',
 ]);
 
 const AD_TEXT = new RegExp('"(' + [...AD_KEYS, ...AD_RENDERERS].join('|') + ')"');

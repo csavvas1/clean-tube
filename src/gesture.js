@@ -13,6 +13,7 @@ export function classifySwipe(dx, dy, ms) {
   const ax = Math.abs(dx);
   const ay = Math.abs(dy);
   if (dy >= MIN && ay > RATIO * ax) return 'down';
+  if (-dy >= MIN && ay > RATIO * ax) return 'up';
   if (ax >= MIN && ax > RATIO * ay) return 'side';
   return null;
 }
@@ -61,10 +62,10 @@ export function needsRefit(actualWidth, expectedWidth) {
 const handlers = new WeakMap();
 
 // drag: { dir() -> 'down'|'up'|null, start(dir) -> false to refuse, move(d), end(d, v) }; d is px in dir, >= 0.
-export function attachSwipe(target, { onDown, onSide, drag } = {}) {
+export function attachSwipe(target, { onDown, onUp, onSide, drag } = {}) {
   if (!target) return;
   const had = handlers.has(target);
-  handlers.set(target, { onDown, onSide, drag });
+  handlers.set(target, { onDown, onUp, onSide, drag });
   if (had) return;
 
   let start = null;
@@ -114,7 +115,8 @@ export function attachSwipe(target, { onDown, onSide, drag } = {}) {
       return;
     }
     // Safari commits to scrolling on the first move, so cancel from the first downward pixel.
-    if (dy > 0 && dy >= Math.abs(dx) && e.cancelable) { e.preventDefault(); start.blocked += 1; }
+    const up = dy < 0 && !!(handlers.get(target) || {}).onUp;
+    if ((dy > 0 || up) && Math.abs(dy) >= Math.abs(dx) && e.cancelable) { e.preventDefault(); start.blocked += 1; }
   }, { passive: false, capture: true });
 
   target.addEventListener('touchcancel', cancel, { passive: true, capture: true });
@@ -148,6 +150,7 @@ export function attachSwipe(target, { onDown, onSide, drag } = {}) {
     const kind = classifySwipe(end.clientX - s.x, end.clientY - s.y, Date.now() - s.t);
     const h = handlers.get(target) || {};
     if (kind === 'down' && h.onDown) h.onDown();
+    else if (kind === 'up' && h.onUp) h.onUp();
     else if (kind === 'side' && h.onSide) h.onSide();
   }, { passive: true, capture: true });
 }

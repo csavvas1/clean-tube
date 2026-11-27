@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeFullscreenTarget, preferNativeFullscreen, guardPip } from '../src/pip.js';
+import { nativeFullscreenTarget, preferNativeFullscreen, guardPip, enterFullscreen } from '../src/pip.js';
 
 function fakePipWin() {
   const log = [];
@@ -83,4 +83,15 @@ test('preferNativeFullscreen: leaves non-video fullscreen alone', async () => {
   const div = Object.assign(new Element(), { tagName: 'DIV', querySelector: () => null });
   await div.requestFullscreen();
   assert.deepEqual(log, ['element']);
+});
+
+test('enterFullscreen: native video fullscreen on iOS, element fullscreen elsewhere', () => {
+  const log = [];
+  const v = webkitVideo(log);
+  enterFullscreen({ tagName: 'DIV', querySelector: () => v, requestFullscreen: () => { log.push('element'); return Promise.resolve(); } });
+  assert.deepEqual(log, ['native']);
+  enterFullscreen({ tagName: 'DIV', querySelector: () => null, requestFullscreen: () => { log.push('element'); return Promise.reject(new Error('denied')); } });
+  assert.deepEqual(log, ['native', 'element']);
+  assert.doesNotThrow(() => enterFullscreen({ tagName: 'DIV', querySelector: () => null }));
+  assert.doesNotThrow(() => enterFullscreen(null));
 });

@@ -1,6 +1,48 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { UI_CSS, SHORTS_CSS, buildCss, isAppBanner, lockViewport } from '../src/ui.js';
+import { UI_CSS, SHORTS_CSS, buildCss, isAppBanner, lockViewport, scrollStep, headerPinned } from '../src/ui.js';
+
+const run = (ys, s) => (s ? ys : ys.slice(1))
+  .reduce((acc, y) => scrollStep(acc, y), s || { hidden: false, anchor: ys[0], last: ys[0] });
+
+test('scrollStep hides the header after scrolling down past the threshold', () => {
+  assert.equal(run([100, 110]).hidden, false);
+  assert.equal(run([100, 200]).hidden, true);
+});
+
+test('scrollStep ignores small jitter', () => {
+  assert.equal(run([300, 310, 300, 312]).hidden, false);
+  assert.equal(run([300, 400, 390, 400, 385]).hidden, true);
+});
+
+test('scrollStep shows the header again after scrolling up past the threshold', () => {
+  assert.equal(run([300, 600, 560]).hidden, false);
+  assert.equal(run([300, 600, 590]).hidden, true);
+});
+
+test('scrollStep re-anchors on direction change', () => {
+  const s = run([300, 600, 590]);
+  assert.equal(s.anchor, 600);
+  assert.equal(run([580, 600, 620], s).hidden, true);
+});
+
+test('scrollStep always shows the header near the top', () => {
+  assert.equal(run([400, 800, 40]).hidden, false);
+  assert.equal(run([0, 50]).hidden, false);
+});
+
+test('headerPinned keeps the header on watch and shorts pages only', () => {
+  assert.equal(headerPinned('/watch'), true);
+  assert.equal(headerPinned('/shorts/abc'), true);
+  assert.equal(headerPinned('/results'), false);
+  assert.equal(headerPinned('/'), false);
+  assert.equal(headerPinned('/@chan'), false);
+});
+
+test('UI_CSS slides the header away when ct-hdr-hide is set', () => {
+  assert.match(UI_CSS, /html\.ct-hdr-hide #header-bar\s*\{[^}]*transform:\s*translateY\(-100%\)/);
+  assert.match(UI_CSS, /#header-bar\s*\{[^}]*transition:\s*transform/);
+});
 
 test('UI_CSS hides upsells and ad containers', () => {
   for (const sel of ['ytm-mealbar-promo-renderer', 'ytm-statement-banner-renderer', 'ytm-promoted-sparkles-web-renderer', 'ytm-companion-ad-renderer', '.ytp-ad-module']) {

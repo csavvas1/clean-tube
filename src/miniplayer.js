@@ -3,6 +3,7 @@ import { watchHrefFrom } from './frame.js';
 import { dbg } from './debug.js';
 import { attachSwipe, shouldComplete, rectTransform, fitRect, needsRefit, barShift, settleMs } from './gesture.js';
 import { markUserPause } from './background.js';
+import { enterFullscreen } from './pip.js';
 import { rlog } from './remotelog.js';
 
 const BAR_H = 90;
@@ -489,10 +490,11 @@ export function animateUndock() {
   else if (!gest && isDocked()) undock();
 }
 
-// Full player: drag down to dock. Mini player (video or bar): drag up to expand, swipe sideways to close.
+// Full player: drag down to dock, swipe up for fullscreen. Mini player (video or bar): drag up to expand, swipe sideways to close.
 export function attachDockGestures(target) {
   attachSwipe(target, {
     onSide: () => { if (isDocked() && !gest) closeMini(); },
+    onUp: () => { if (!isDocked() && !gest) { rlog('fs-swipe'); enterFullscreen(hostEl()); } },
     drag: {
       dir: () => (gest ? null : isDocked() ? 'up' : 'down'),
       start: (dir) => beginGesture(dir === 'down' ? 'dock' : 'undock'),

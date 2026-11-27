@@ -104,6 +104,7 @@ def main():
                safe_eval(ctx_page, "() => !document.getElementById('ct-ui')", False))
         ctx_page.close()
 
+        ctx.add_init_script(script=MS_CAPTURE)
         ctx.add_init_script(path=str(DIST))
         page = ctx.new_page()
         open_watch(page, URL)
@@ -143,7 +144,25 @@ def main():
         })""", False)
         record("(e) upsells hidden", bool(hidden))
 
+        safe_eval(page, """() => {
+          const d = document.createElement('div');
+          d.id = 'ct-test-dlg'; d.setAttribute('role', 'dialog');
+          d.append('Video paused. Continue watching?');
+          for (const t of ['No', 'Yes']) { const b = document.createElement('button'); b.textContent = t; d.append(b); }
+          d.lastChild.onclick = () => { window.__ctYes = true; d.remove(); };
+          document.body.append(d);
+          document.querySelector('video').pause();
+        }""")
+        confirmed = wait_true(page, "() => window.__ctYes === true && !document.querySelector('video').paused", 4)
+        safe_eval(page, "() => { const d = document.getElementById('ct-test-dlg'); if (d) d.remove(); }")
+        record("(i1) 'Continue watching?' prompt is confirmed and playback resumes", confirmed)
+
         run_dock_checks(page)
+
+        run_header_check(ctx)
+
+        run_track_check(ctx)
+        run_fullscreen_check(ctx)
 
         run_late_check(browser, dev)
 
@@ -336,6 +355,91 @@ def run_dock_checks(page):
           && getComputedStyle(f).visibility !== 'hidden' && location.pathname !== '/watch'; }""", 6)
     record("(f6) close mini player returns to browsing", closed,
            str(safe_eval(page, "() => [location.pathname, document.documentElement.className]", "")))
+
+
+HEADER_TOP = "() => { const h = document.getElementById('header-bar'); return h ? Math.round(h.getBoundingClientRect().bottom) : null; }"
+
+
+def scroll_steps(page, dy, n=6):
+    for _ in range(n):
+        page.evaluate(f"() => window.scrollBy(0, {dy})")
+        time.sleep(0.08)
+    time.sleep(0.4)
+
+
+def run_header_check(ctx):
+    page = ctx.new_page()
+    page.goto("https://m.youtube.com/results?search_query=music", wait_until="domcontentloaded")
+    handle_consent(page)
+    page.wait_for_selector("#header-bar", timeout=20000)
+    wait_true(page, "() => document.body.scrollHeight > innerHeight * 2", 10)
+    scroll_steps(page, 60)
+    hidden = safe_eval(page, HEADER_TOP)
+    scroll_steps(page, -20, 3)
+    shown = safe_eval(page, HEADER_TOP)
+    record("(h1) top bar hides on scroll down, returns on scroll up",
+           hidden is not None and hidden <= 0 and shown is not None and shown > 0,
+           f"bottom down={hidden} up={shown} scrollY={safe_eval(page, '() => scrollY')}")
+    page.close()
+
+
+MS_CAPTURE = """(() => {
+  const ms = navigator.mediaSession;
+  if (!ms) return;
+  const orig = ms.setActionHandler.bind(ms);
+  window.__ctMS = {};
+  ms.setActionHandler = (a, fn) => { window.__ctMS[a] = fn; try { orig(a, fn); } catch (e) {} };
+  window.__ctMSCapture = ms.setActionHandler;
+})()"""
+
+# Clean Tube's claim replaces the capture wrapper; the up-next video arrives with the watch-next data.
+TRACK_READY = """() => navigator.mediaSession.setActionHandler !== window.__ctMSCapture
+  && !!window.__ctMS.nexttrack && !!window.__ctMS.previoustrack
+  && (() => { const w = document.querySelector('ytm-watch'); const r = w && w.data && w.data.contents
+    && w.data.contents.singleColumnWatchNextResults; return !!(r && r.autoplay); })()"""
+
+VID_PARAM = "() => new URLSearchParams(location.search).get('v')"
+
+
+def run_track_check(ctx):
+    page = ctx.new_page()
+    open_watch(page, URL)
+    has = wait_true(page, TRACK_READY, 20)
+    safe_eval(page, "() => { const v = document.querySelector('video'); v.currentTime = 30; }")
+    time.sleep(0.5)
+    safe_eval(page, "() => window.__ctMS.previoustrack()")
+    restarted = wait_true(page, "() => document.querySelector('video').currentTime < 5", 3)
+    safe_eval(page, "() => window.__ctMS.nexttrack()")
+    moved = wait_true(page, f"() => {{ const v = new URLSearchParams(location.search).get('v'); return !!v && v !== '{VID}'; }}", 10)
+    record("(j1) lock-screen previous restarts, next plays the next video", has and restarted and moved,
+           f"handlers={has} restarted={restarted} next={moved}")
+    page.close()
+
+
+FS_SPY = """() => {
+  window.__ctFs = [];
+  const wrap = (proto, name) => {
+    const orig = proto[name];
+    if (typeof orig !== 'function') return;
+    proto[name] = function (...a) { window.__ctFs.push(name); return orig.apply(this, a); };
+  };
+  wrap(Element.prototype, 'requestFullscreen');
+  wrap(HTMLVideoElement.prototype, 'webkitEnterFullscreen');
+}"""
+
+
+def run_fullscreen_check(ctx):
+    page = ctx.new_page()
+    open_watch(page, URL)
+    wait_true(page, "() => { const v = document.querySelector('video'); return v && v.currentTime > 0.5; }", 15)
+    time.sleep(1)
+    safe_eval(page, FS_SPY)
+    drag(page, -140)
+    time.sleep(0.5)
+    calls = safe_eval(page, "() => window.__ctFs", [])
+    docked = safe_eval(page, "() => document.documentElement.classList.contains('ct-docked')", None)
+    record("(k1) swipe up on the player goes fullscreen", bool(calls) and docked is False, f"calls={calls} docked={docked}")
+    page.close()
 
 
 def run_late_check(browser, dev):

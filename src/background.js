@@ -1,4 +1,5 @@
 import { player, findVideo } from './util.js';
+import { rlog } from './remotelog.js';
 
 let realHiddenAt = 0;
 let lastUserAt = 0;
@@ -14,6 +15,24 @@ export function markUserPause() {
 export function shouldResume({ ended, now, lastUserAt: user, hidden, hiddenAt }) {
   if (ended || now - user < USER_MS) return false;
   return hidden || now - hiddenAt < HIDDEN_MS;
+}
+
+// YouTube's "still watching?" check compares now against _lact, its last user-activity stamp.
+export function installKeepAlive(win) {
+  win.setInterval(() => { win._lact = Date.now(); }, 30000);
+}
+
+export const YOU_THERE_RENDERERS = 'ytm-you-there-renderer, yt-you-there-renderer';
+export const YOU_THERE_DIALOGS = '[role="dialog"], dialog, ytm-dialog, tp-yt-paper-dialog, bottom-sheet-container';
+const YOU_THERE_TEXT = /continue watching|still watching/i;
+
+export function youThereButton(root) {
+  const last = (n) => { const b = n.querySelectorAll('button'); return b.length ? b[b.length - 1] : null; };
+  for (const n of root.querySelectorAll(YOU_THERE_RENDERERS)) { const b = last(n); if (b) return b; }
+  for (const n of root.querySelectorAll(YOU_THERE_DIALOGS)) {
+    if (YOU_THERE_TEXT.test(n.textContent || '')) { const b = last(n); if (b) return b; }
+  }
+  return null;
 }
 
 export function installVisibilityOverride(win) {
@@ -66,9 +85,62 @@ export function installVisibilityOverride(win) {
       resume(v);
     } else if (!v.ended && Date.now() - lastUserAt >= USER_MS) {
       // Visibility may change just after the pause; look again once it has.
-      setTimeout(() => { if (check(v)) { interrupted = v; resume(v); } }, 500);
+      setTimeout(() => {
+        if (check(v)) { interrupted = v; resume(v); return; }
+        const yes = youThereButton(doc);
+        if (yes) { yes.click(); resume(v); rlog('youthere'); }
+      }, 500);
     }
   }, true);
+}
+
+const claimed = new WeakMap();
+
+// YouTube re-registers every media action on each player state change, clearing next/previous.
+export function claimActions(ms, handlers) {
+  let c = claimed.get(ms);
+  if (!c) {
+    const orig = ms.setActionHandler.bind(ms);
+    const own = new Map();
+    ms.setActionHandler = (a, fn) => orig(a, own.has(a) ? own.get(a) : fn);
+    c = { orig, own };
+    claimed.set(ms, c);
+  }
+  for (const [a, fn] of Object.entries(handlers)) {
+    try { c.orig(a, fn); c.own.set(a, fn); } catch (e) { /* unsupported */ }
+  }
+}
+
+const RESTART_S = 3;
+
+export function autoplayId(data) {
+  const r = data && data.contents && data.contents.singleColumnWatchNextResults;
+  const sets = r && r.autoplay && r.autoplay.autoplay && r.autoplay.autoplay.sets;
+  const ep = Array.isArray(sets) && sets[0] && sets[0].autoplayVideo && sets[0].autoplayVideo.watchEndpoint;
+  return (ep && ep.videoId) || null;
+}
+
+// nextVideo() is a no-op outside a playlist, so fall back to the up-next video.
+export function goNext(p, doc) {
+  const list = p && typeof p.getPlaylist === 'function' ? p.getPlaylist() : null;
+  if (list && list.length && typeof p.nextVideo === 'function') { p.nextVideo(); return; }
+  const w = doc.querySelector('ytm-watch');
+  const id = autoplayId(w && w.data);
+  const app = doc.querySelector('ytm-app');
+  if (!id || !app) return;
+  // YouTube routes clicks on in-app watch links as SPA navigation, keeping playback alive.
+  const a = doc.createElement('a');
+  a.href = `/watch?v=${id}`;
+  app.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+// Music-player convention: "previous" restarts the track unless already at its start.
+export function goPrevious(p, v) {
+  const index = p && typeof p.getPlaylistIndex === 'function' ? p.getPlaylistIndex() : -1;
+  if (v.currentTime <= RESTART_S && index > 0 && typeof p.previousVideo === 'function') p.previousVideo();
+  else v.currentTime = 0;
 }
 
 export function setupMediaSession(video, videoId) {
@@ -81,12 +153,15 @@ export function setupMediaSession(video, videoId) {
     artist: data.author || '',
     artwork: [{ src: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`, sizes: '480x360', type: 'image/jpeg' }],
   });
-  const set = (action, fn) => { try { ms.setActionHandler(action, fn); } catch (e) { /* unsupported */ } };
   // YouTube may swap the <video> element; resolve it per action instead of capturing it.
   const v = () => findVideo() || video;
-  set('play', () => v().play());
-  set('pause', () => { markUserPause(); v().pause(); });
-  set('seekbackward', (d) => { const x = v(); x.currentTime = Math.max(0, x.currentTime - ((d && d.seekOffset) || 10)); });
-  set('seekforward', (d) => { const x = v(); x.currentTime = Math.min(x.duration || Infinity, x.currentTime + ((d && d.seekOffset) || 10)); });
-  set('seekto', (d) => { if (d && typeof d.seekTime === 'number') v().currentTime = d.seekTime; });
+  claimActions(ms, {
+    play: () => v().play(),
+    pause: () => { markUserPause(); v().pause(); },
+    seekbackward: (d) => { const x = v(); x.currentTime = Math.max(0, x.currentTime - ((d && d.seekOffset) || 10)); },
+    seekforward: (d) => { const x = v(); x.currentTime = Math.min(x.duration || Infinity, x.currentTime + ((d && d.seekOffset) || 10)); },
+    seekto: (d) => { if (d && typeof d.seekTime === 'number') v().currentTime = d.seekTime; },
+    nexttrack: () => goNext(player(), document),
+    previoustrack: () => goPrevious(player(), v()),
+  });
 }

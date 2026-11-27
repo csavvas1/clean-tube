@@ -33,6 +33,8 @@ html, body {
 }
 input, textarea, [contenteditable] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 #player-container-id { touch-action: none; }
+#header-bar { transition: transform .2s ease; }
+html.ct-hdr-hide #header-bar { transform: translateY(-100%) !important; }
 `;
 
 export const SHORTS_CSS = `
@@ -57,6 +59,40 @@ export function lockViewport(content) {
   const parts = String(content || '').split(',').map((s) => s.trim())
     .filter((s) => s && !/^(maximum-scale|user-scalable)\s*=/i.test(s));
   return [...parts, 'maximum-scale=1', 'user-scalable=no'].join(', ');
+}
+
+export function scrollStep(s, y, { top = 56, dist = 24 } = {}) {
+  let { hidden, anchor } = s;
+  if (y <= top) return { hidden: false, anchor: y, last: y };
+  const dir = Math.sign(y - s.last);
+  if (dir && Math.sign(y - anchor) !== dir) anchor = s.last;
+  if (y - anchor >= dist) hidden = true;
+  else if (anchor - y >= dist) hidden = false;
+  return { hidden, anchor, last: y };
+}
+
+// The watch page pins the player directly under the header; shorts own the whole screen.
+export function headerPinned(path) {
+  return /^\/(watch|shorts)(\/|$)/.test(path);
+}
+
+function autoHideHeader(doc, win) {
+  const root = doc.documentElement;
+  let s = { hidden: false, anchor: 0, last: 0 };
+  let queued = false;
+  const apply = () => {
+    queued = false;
+    const y = win.scrollY || root.scrollTop || 0;
+    s = scrollStep(s, y);
+    const a = doc.activeElement;
+    const search = !!a && typeof a.matches === 'function' && a.matches('#header-bar input, #header-bar textarea');
+    root.classList.toggle('ct-hdr-hide', s.hidden && !search && !headerPinned(win.location.pathname));
+  };
+  win.addEventListener('scroll', () => {
+    if (!queued) { queued = true; win.requestAnimationFrame(apply); }
+  }, { passive: true });
+  doc.addEventListener('focusin', apply);
+  for (const t of ['yt-navigate-finish', 'state-navigateend', 'popstate']) win.addEventListener(t, apply);
 }
 
 let bannerMetaAtStart = null;
@@ -102,6 +138,7 @@ export function installUi(config) {
   for (const t of ['gesturestart', 'gesturechange']) {
     document.addEventListener(t, (e) => e.preventDefault(), { passive: false });
   }
+  autoHideHeader(document, window);
   setTimeout(() => {
     try { rlog('banner', { meta: bannerMetaAtStart, top: topElements(document, window) }); } catch { /* diagnostics only */ }
   }, 3000);

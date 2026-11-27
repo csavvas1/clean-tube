@@ -55,6 +55,17 @@ export function nativeFullscreenTarget(node) {
   return v && typeof v.webkitSetPresentationMode === 'function' && typeof v.webkitEnterFullscreen === 'function' ? v : null;
 }
 
+// iPhone Safari has no element fullscreen, only the video's own native fullscreen.
+export function enterFullscreen(node) {
+  if (!node) return;
+  const v = nativeFullscreenTarget(node);
+  if (v) { v.webkitEnterFullscreen(); return; }
+  if (typeof node.requestFullscreen === 'function') {
+    const r = node.requestFullscreen();
+    if (r && typeof r.catch === 'function') r.catch(() => {});
+  }
+}
+
 export function preferNativeFullscreen(win) {
   const proto = win.Element && win.Element.prototype;
   if (!proto) return;

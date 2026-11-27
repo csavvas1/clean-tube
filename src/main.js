@@ -1,7 +1,7 @@
 import { loadConfig } from './config.js';
 import { safe, onReady, findVideo, player, currentVideoId, waitFor } from './util.js';
 import { installHooks, lateAdVideo } from './hooks.js';
-import { installVisibilityOverride, setupMediaSession } from './background.js';
+import { installVisibilityOverride, installKeepAlive, setupMediaSession } from './background.js';
 import { startAdSkip } from './adskip.js';
 import { enablePip, preferNativeFullscreen, guardPip } from './pip.js';
 import { maxQuality } from './quality.js';
@@ -127,6 +127,7 @@ function run() {
     safe('pipguard', () => guardPip(window));
   }
   safe('visibility', () => installVisibilityOverride(window));
+  safe('keepalive', () => installKeepAlive(window));
   safe('adskip', () => startAdSkip());
   if (config.miniPlayer) onReady(() => safe('miniplayer', () => initMiniPlayer()));
   watchNavigation(() => onWatchPage(config, version));

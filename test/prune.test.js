@@ -87,3 +87,9 @@ test('pruneAds counts removals in stats', () => {
   pruneAds({ adPlacements: [1], playerAds: [2], items: [{ adSlotRenderer: {} }, { videoRenderer: {} }] }, stats);
   assert.equal(stats.removed, 3);
 });
+
+test('removes the "still watching?" prompt from player messages', () => {
+  const r = pruneAds({ messages: [{ youThereRenderer: { configData: {} } }, { mealbarPromoRenderer: {} }] });
+  assert.deepEqual(r.messages, [{ mealbarPromoRenderer: {} }]);
+  assert.equal(hasAdText('{"messages":[{"youThereRenderer":{}}]}'), true);
+});

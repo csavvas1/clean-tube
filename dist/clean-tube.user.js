@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean Tube
 // @namespace    https://github.com/csavvas1/clean-tube
-// @version      1.3.7
+// @version      1.4.0
 // @description  Ad-free, app-like m.youtube.com for iPhone Safari
 // @match        *://m.youtube.com/*
 // @run-at       document-start
@@ -161,7 +161,8 @@ var CT_CONFIG = {
     "adSlotRenderer",
     "promotedSparklesWebRenderer",
     "promotedVideoRenderer",
-    "compactPromotedVideoRenderer"
+    "compactPromotedVideoRenderer",
+    "youThereRenderer"
   ]);
   var AD_TEXT = new RegExp('"(' + [...AD_KEYS, ...AD_RENDERERS].join("|") + ')"');
   function hasAdText(str) {
@@ -271,6 +272,31 @@ var CT_CONFIG = {
     if (ended || now - user < USER_MS) return false;
     return hidden || now - hiddenAt < HIDDEN_MS;
   }
+  function installKeepAlive(win) {
+    win.setInterval(() => {
+      win._lact = Date.now();
+    }, 3e4);
+  }
+  var YOU_THERE_RENDERERS = "ytm-you-there-renderer, yt-you-there-renderer";
+  var YOU_THERE_DIALOGS = '[role="dialog"], dialog, ytm-dialog, tp-yt-paper-dialog, bottom-sheet-container';
+  var YOU_THERE_TEXT = /continue watching|still watching/i;
+  function youThereButton(root) {
+    const last = (n) => {
+      const b = n.querySelectorAll("button");
+      return b.length ? b[b.length - 1] : null;
+    };
+    for (const n of root.querySelectorAll(YOU_THERE_RENDERERS)) {
+      const b = last(n);
+      if (b) return b;
+    }
+    for (const n of root.querySelectorAll(YOU_THERE_DIALOGS)) {
+      if (YOU_THERE_TEXT.test(n.textContent || "")) {
+        const b = last(n);
+        if (b) return b;
+      }
+    }
+    return null;
+  }
   function installVisibilityOverride(win) {
     const doc = win.document;
     const desc = Object.getOwnPropertyDescriptor(win.Document.prototype, "hidden");
@@ -333,10 +359,63 @@ var CT_CONFIG = {
           if (check(v)) {
             interrupted = v;
             resume(v);
+            return;
+          }
+          const yes = youThereButton(doc);
+          if (yes) {
+            yes.click();
+            resume(v);
+            rlog("youthere");
           }
         }, 500);
       }
     }, true);
+  }
+  var claimed = /* @__PURE__ */ new WeakMap();
+  function claimActions(ms, handlers2) {
+    let c = claimed.get(ms);
+    if (!c) {
+      const orig = ms.setActionHandler.bind(ms);
+      const own = /* @__PURE__ */ new Map();
+      ms.setActionHandler = (a, fn) => orig(a, own.has(a) ? own.get(a) : fn);
+      c = { orig, own };
+      claimed.set(ms, c);
+    }
+    for (const [a, fn] of Object.entries(handlers2)) {
+      try {
+        c.orig(a, fn);
+        c.own.set(a, fn);
+      } catch (e) {
+      }
+    }
+  }
+  var RESTART_S = 3;
+  function autoplayId(data) {
+    const r = data && data.contents && data.contents.singleColumnWatchNextResults;
+    const sets = r && r.autoplay && r.autoplay.autoplay && r.autoplay.autoplay.sets;
+    const ep = Array.isArray(sets) && sets[0] && sets[0].autoplayVideo && sets[0].autoplayVideo.watchEndpoint;
+    return ep && ep.videoId || null;
+  }
+  function goNext(p, doc) {
+    const list = p && typeof p.getPlaylist === "function" ? p.getPlaylist() : null;
+    if (list && list.length && typeof p.nextVideo === "function") {
+      p.nextVideo();
+      return;
+    }
+    const w = doc.querySelector("ytm-watch");
+    const id = autoplayId(w && w.data);
+    const app = doc.querySelector("ytm-app");
+    if (!id || !app) return;
+    const a = doc.createElement("a");
+    a.href = `/watch?v=${id}`;
+    app.appendChild(a);
+    a.click();
+    a.remove();
+  }
+  function goPrevious(p, v) {
+    const index = p && typeof p.getPlaylistIndex === "function" ? p.getPlaylistIndex() : -1;
+    if (v.currentTime <= RESTART_S && index > 0 && typeof p.previousVideo === "function") p.previousVideo();
+    else v.currentTime = 0;
   }
   function setupMediaSession(video, videoId) {
     const ms = navigator.mediaSession;
@@ -348,28 +427,26 @@ var CT_CONFIG = {
       artist: data.author || "",
       artwork: [{ src: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`, sizes: "480x360", type: "image/jpeg" }]
     });
-    const set = (action, fn) => {
-      try {
-        ms.setActionHandler(action, fn);
-      } catch (e) {
-      }
-    };
     const v = () => findVideo() || video;
-    set("play", () => v().play());
-    set("pause", () => {
-      markUserPause();
-      v().pause();
-    });
-    set("seekbackward", (d) => {
-      const x = v();
-      x.currentTime = Math.max(0, x.currentTime - (d && d.seekOffset || 10));
-    });
-    set("seekforward", (d) => {
-      const x = v();
-      x.currentTime = Math.min(x.duration || Infinity, x.currentTime + (d && d.seekOffset || 10));
-    });
-    set("seekto", (d) => {
-      if (d && typeof d.seekTime === "number") v().currentTime = d.seekTime;
+    claimActions(ms, {
+      play: () => v().play(),
+      pause: () => {
+        markUserPause();
+        v().pause();
+      },
+      seekbackward: (d) => {
+        const x = v();
+        x.currentTime = Math.max(0, x.currentTime - (d && d.seekOffset || 10));
+      },
+      seekforward: (d) => {
+        const x = v();
+        x.currentTime = Math.min(x.duration || Infinity, x.currentTime + (d && d.seekOffset || 10));
+      },
+      seekto: (d) => {
+        if (d && typeof d.seekTime === "number") v().currentTime = d.seekTime;
+      },
+      nexttrack: () => goNext(player(), document),
+      previoustrack: () => goPrevious(player(), v())
     });
   }
 
@@ -588,6 +665,19 @@ var CT_CONFIG = {
     const v = node.tagName === "VIDEO" ? node : node.querySelector ? node.querySelector("video") : null;
     return v && typeof v.webkitSetPresentationMode === "function" && typeof v.webkitEnterFullscreen === "function" ? v : null;
   }
+  function enterFullscreen(node) {
+    if (!node) return;
+    const v = nativeFullscreenTarget(node);
+    if (v) {
+      v.webkitEnterFullscreen();
+      return;
+    }
+    if (typeof node.requestFullscreen === "function") {
+      const r = node.requestFullscreen();
+      if (r && typeof r.catch === "function") r.catch(() => {
+      });
+    }
+  }
   function preferNativeFullscreen(win) {
     const proto = win.Element && win.Element.prototype;
     if (!proto) return;
@@ -752,6 +842,8 @@ html, body {
 }
 input, textarea, [contenteditable] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 #player-container-id { touch-action: none; }
+#header-bar { transition: transform .2s ease; }
+html.ct-hdr-hide #header-bar { transform: translateY(-100%) !important; }
 `;
   var SHORTS_CSS = `
 ytm-reel-shelf-renderer,
@@ -770,6 +862,39 @@ ytm-compact-video-renderer:has(a[href^="/shorts"]) { display: none !important; }
   function lockViewport(content) {
     const parts = String(content || "").split(",").map((s) => s.trim()).filter((s) => s && !/^(maximum-scale|user-scalable)\s*=/i.test(s));
     return [...parts, "maximum-scale=1", "user-scalable=no"].join(", ");
+  }
+  function scrollStep(s, y, { top = 56, dist = 24 } = {}) {
+    let { hidden, anchor } = s;
+    if (y <= top) return { hidden: false, anchor: y, last: y };
+    const dir = Math.sign(y - s.last);
+    if (dir && Math.sign(y - anchor) !== dir) anchor = s.last;
+    if (y - anchor >= dist) hidden = true;
+    else if (anchor - y >= dist) hidden = false;
+    return { hidden, anchor, last: y };
+  }
+  function headerPinned(path) {
+    return /^\/(watch|shorts)(\/|$)/.test(path);
+  }
+  function autoHideHeader(doc, win) {
+    const root = doc.documentElement;
+    let s = { hidden: false, anchor: 0, last: 0 };
+    let queued = false;
+    const apply2 = () => {
+      queued = false;
+      const y = win.scrollY || root.scrollTop || 0;
+      s = scrollStep(s, y);
+      const a = doc.activeElement;
+      const search = !!a && typeof a.matches === "function" && a.matches("#header-bar input, #header-bar textarea");
+      root.classList.toggle("ct-hdr-hide", s.hidden && !search && !headerPinned(win.location.pathname));
+    };
+    win.addEventListener("scroll", () => {
+      if (!queued) {
+        queued = true;
+        win.requestAnimationFrame(apply2);
+      }
+    }, { passive: true });
+    doc.addEventListener("focusin", apply2);
+    for (const t of ["yt-navigate-finish", "state-navigateend", "popstate"]) win.addEventListener(t, apply2);
   }
   var bannerMetaAtStart = null;
   function topElements(doc, win) {
@@ -811,6 +936,7 @@ ytm-compact-video-renderer:has(a[href^="/shorts"]) { display: none !important; }
     for (const t of ["gesturestart", "gesturechange"]) {
       document.addEventListener(t, (e) => e.preventDefault(), { passive: false });
     }
+    autoHideHeader(document, window);
     setTimeout(() => {
       try {
         rlog("banner", { meta: bannerMetaAtStart, top: topElements(document, window) });
@@ -872,6 +998,7 @@ ytm-compact-video-renderer:has(a[href^="/shorts"]) { display: none !important; }
     const ax = Math.abs(dx);
     const ay = Math.abs(dy);
     if (dy >= MIN && ay > RATIO * ax) return "down";
+    if (-dy >= MIN && ay > RATIO * ax) return "up";
     if (ax >= MIN && ax > RATIO * ay) return "side";
     return null;
   }
@@ -905,10 +1032,10 @@ ytm-compact-video-renderer:has(a[href^="/shorts"]) { display: none !important; }
     return expectedWidth > 0 && actualWidth < 0.9 * expectedWidth;
   }
   var handlers = /* @__PURE__ */ new WeakMap();
-  function attachSwipe(target, { onDown, onSide, drag } = {}) {
+  function attachSwipe(target, { onDown, onUp, onSide, drag } = {}) {
     if (!target) return;
     const had = handlers.has(target);
-    handlers.set(target, { onDown, onSide, drag });
+    handlers.set(target, { onDown, onUp, onSide, drag });
     if (had) return;
     let start = null;
     let active2 = null;
@@ -954,7 +1081,8 @@ ytm-compact-video-renderer:has(a[href^="/shorts"]) { display: none !important; }
         active2.drag.move(Math.max(0, active2.sign * dy));
         return;
       }
-      if (dy > 0 && dy >= Math.abs(dx) && e.cancelable) {
+      const up = dy < 0 && !!(handlers.get(target) || {}).onUp;
+      if ((dy > 0 || up) && Math.abs(dy) >= Math.abs(dx) && e.cancelable) {
         e.preventDefault();
         start.blocked += 1;
       }
@@ -987,6 +1115,7 @@ ytm-compact-video-renderer:has(a[href^="/shorts"]) { display: none !important; }
       const kind = classifySwipe(end.clientX - s.x, end.clientY - s.y, Date.now() - s.t);
       const h = handlers.get(target) || {};
       if (kind === "down" && h.onDown) h.onDown();
+      else if (kind === "up" && h.onUp) h.onUp();
       else if (kind === "side" && h.onSide) h.onSide();
     }, { passive: true, capture: true });
   }
@@ -1446,6 +1575,12 @@ ytm-app { padding-bottom: ${b + BAR_H}px !important; }`;
       onSide: () => {
         if (isDocked() && !gest) closeMini();
       },
+      onUp: () => {
+        if (!isDocked() && !gest) {
+          rlog("fs-swipe");
+          enterFullscreen(hostEl());
+        }
+      },
       drag: {
         dir: () => gest ? null : isDocked() ? "up" : "down",
         start: (dir) => beginGesture(dir === "down" ? "dock" : "undock"),
@@ -1558,7 +1693,7 @@ ytm-app { padding-bottom: ${b + BAR_H}px !important; }`;
     if (new URLSearchParams(location.search).get("cleantube") === "off") return;
     const config = loadConfig(typeof CT_CONFIG !== "undefined" ? CT_CONFIG : void 0);
     const late = document.readyState !== "loading" || !!window.ytInitialPlayerResponse;
-    const version = true ? "1.3.7" : "?";
+    const version = true ? "1.4.0" : "?";
     if (!inFrame()) safe("remotelog", () => startRemoteLog(window, { v: version, ready: document.readyState, late, ipr: !!window.ytInitialPlayerResponse, w: innerWidth, h: innerHeight, os: (navigator.userAgent.match(/OS (\d+[_\d]*)/) || [])[1] || null, wd: !!navigator.webdriver }));
     if (!inFrame()) lateAd = safe("late", () => lateAdVideo(window)) || null;
     if (lateAd) rlog("late-ad");
@@ -1586,6 +1721,7 @@ ytm-app { padding-bottom: ${b + BAR_H}px !important; }`;
       safe("pipguard", () => guardPip(window));
     }
     safe("visibility", () => installVisibilityOverride(window));
+    safe("keepalive", () => installKeepAlive(window));
     safe("adskip", () => startAdSkip());
     if (config.miniPlayer) onReady(() => safe("miniplayer", () => initMiniPlayer()));
     watchNavigation(() => onWatchPage(config, version));
