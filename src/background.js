@@ -25,6 +25,15 @@ export function resumeOnHide({ paused, ended, pausedAt, now, lastUserAt: user })
   return now - pausedAt < PENDING_MS && pausedAt - user >= USER_MS;
 }
 
+const FS_REPEAT_MS = 10000;
+
+// Locking from native fullscreen never fires visibilitychange; a page that stopped drawing and lost focus is the tell.
+// One auto-resume per 10s, so a deliberate second pause is never fought.
+export function fsLockResume({ paused, ended, raf, focus, pausedAt, lastUserAt: user, lastAutoAt = 0 }) {
+  if (!paused || ended || pausedAt - lastAutoAt < FS_REPEAT_MS) return false;
+  return raf === 0 && focus === false && pausedAt - user >= USER_MS;
+}
+
 // YouTube's "still watching?" check compares now against _lact, its last user-activity stamp.
 export function installKeepAlive(win) {
   win.setInterval(() => { win._lact = Date.now(); }, 30000);
@@ -75,6 +84,7 @@ export function installVisibilityOverride(win) {
   const realFocus = () => (typeof focusFn === 'function' ? focusFn.call(doc) : null);
   let blurAt = 0;
   let probed = null;
+  let lastAutoAt = 0;
   const probe = (v) => {
     const at = Date.now();
     probed = { v, at };
@@ -82,7 +92,10 @@ export function installVisibilityOverride(win) {
     const tick = () => { raf++; if (Date.now() - at < 1000) win.requestAnimationFrame(tick); };
     win.requestAnimationFrame(tick);
     setTimeout(() => {
-      rlog('fs-probe', { raf, blur: blurAt >= at - 1000 ? blurAt - at : null, focus: realFocus(), paused: v.paused, pm: v.webkitPresentationMode || null });
+      const focus = realFocus();
+      const go = fsLockResume({ paused: v.paused, ended: v.ended, raf, focus, pausedAt: at, lastUserAt, lastAutoAt });
+      rlog('fs-probe', { raf, blur: blurAt >= at - 1000 ? blurAt - at : null, focus, paused: v.paused, pm: v.webkitPresentationMode || null, act: go ? 'resume' : 'keep' });
+      if (go) { lastAutoAt = Date.now(); interrupted = v; resume(v, 'fslock'); }
       rflush();
     }, 1000);
   };

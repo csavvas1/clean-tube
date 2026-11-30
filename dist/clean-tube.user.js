@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean Tube
 // @namespace    https://github.com/csavvas1/clean-tube
-// @version      1.4.4
+// @version      1.4.5
 // @description  Ad-free, app-like m.youtube.com for iPhone Safari
 // @match        *://m.youtube.com/*
 // @run-at       document-start
@@ -308,6 +308,11 @@ var CT_CONFIG = {
     if (!paused || ended) return false;
     return now - pausedAt < PENDING_MS && pausedAt - user >= USER_MS;
   }
+  var FS_REPEAT_MS = 1e4;
+  function fsLockResume({ paused, ended, raf, focus, pausedAt, lastUserAt: user, lastAutoAt = 0 }) {
+    if (!paused || ended || pausedAt - lastAutoAt < FS_REPEAT_MS) return false;
+    return raf === 0 && focus === false && pausedAt - user >= USER_MS;
+  }
   function installKeepAlive(win) {
     win.setInterval(() => {
       win._lact = Date.now();
@@ -374,6 +379,7 @@ var CT_CONFIG = {
     const realFocus = () => typeof focusFn === "function" ? focusFn.call(doc) : null;
     let blurAt = 0;
     let probed = null;
+    let lastAutoAt = 0;
     const probe2 = (v) => {
       const at = Date.now();
       probed = { v, at };
@@ -384,7 +390,14 @@ var CT_CONFIG = {
       };
       win.requestAnimationFrame(tick);
       setTimeout(() => {
-        rlog("fs-probe", { raf, blur: blurAt >= at - 1e3 ? blurAt - at : null, focus: realFocus(), paused: v.paused, pm: v.webkitPresentationMode || null });
+        const focus = realFocus();
+        const go = fsLockResume({ paused: v.paused, ended: v.ended, raf, focus, pausedAt: at, lastUserAt, lastAutoAt });
+        rlog("fs-probe", { raf, blur: blurAt >= at - 1e3 ? blurAt - at : null, focus, paused: v.paused, pm: v.webkitPresentationMode || null, act: go ? "resume" : "keep" });
+        if (go) {
+          lastAutoAt = Date.now();
+          interrupted = v;
+          resume(v, "fslock");
+        }
         rflush();
       }, 1e3);
     };
@@ -1803,7 +1816,7 @@ ytm-app { padding-bottom: ${b + BAR_H}px !important; }`;
     if (new URLSearchParams(location.search).get("cleantube") === "off") return;
     const config = loadConfig(typeof CT_CONFIG !== "undefined" ? CT_CONFIG : void 0);
     const late = document.readyState !== "loading" || !!window.ytInitialPlayerResponse;
-    const version = true ? "1.4.4" : "?";
+    const version = true ? "1.4.5" : "?";
     if (!inFrame()) {
       safe("remotelog", () => {
         const nav = performance.getEntriesByType ? performance.getEntriesByType("navigation")[0] : null;

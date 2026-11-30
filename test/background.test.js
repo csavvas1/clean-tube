@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { shouldResume, resumeOnHide, claimActions, autoplayId, goNext, goPrevious, installKeepAlive, youThereButton, YOU_THERE_DIALOGS, YOU_THERE_RENDERERS } from '../src/background.js';
+import { shouldResume, resumeOnHide, fsLockResume, claimActions, autoplayId, goNext, goPrevious, installKeepAlive, youThereButton, YOU_THERE_DIALOGS, YOU_THERE_RENDERERS } from '../src/background.js';
 
 const base = { ended: false, now: 10000, lastUserAt: 0, hidden: true, hiddenAt: 9900 };
 
@@ -42,6 +42,31 @@ test('resumeOnHide: user pause before hiding is kept', () => {
 test('resumeOnHide: video already playing or ended is left alone', () => {
   assert.equal(resumeOnHide({ ...hide, paused: false }), false);
   assert.equal(resumeOnHide({ ...hide, ended: true }), false);
+});
+
+const lock = { paused: true, ended: false, raf: 0, focus: false, pausedAt: 18600, lastUserAt: 15500 };
+
+test('fsLockResume: fullscreen pause with screen dark and focus gone is undone', () => {
+  assert.equal(fsLockResume(lock), true);
+});
+
+test('fsLockResume: page still drawing means the screen is on, so the pause is kept', () => {
+  assert.equal(fsLockResume({ ...lock, raf: 20 }), false);
+});
+
+test('fsLockResume: page still focused means no lock, so the pause is kept', () => {
+  assert.equal(fsLockResume({ ...lock, focus: true }), false);
+});
+
+test('fsLockResume: user pause or finished video is kept', () => {
+  assert.equal(fsLockResume({ ...lock, lastUserAt: 18000 }), false);
+  assert.equal(fsLockResume({ ...lock, ended: true }), false);
+  assert.equal(fsLockResume({ ...lock, paused: false }), false);
+});
+
+test('fsLockResume: second pause soon after an auto-resume is kept, so a tap on the native pause button still works', () => {
+  assert.equal(fsLockResume({ ...lock, lastAutoAt: 12000 }), false);
+  assert.equal(fsLockResume({ ...lock, lastAutoAt: 1000 }), true);
 });
 
 test('installKeepAlive keeps the last-activity stamp fresh', () => {
