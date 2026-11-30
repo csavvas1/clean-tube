@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean Tube
 // @namespace    https://github.com/csavvas1/clean-tube
-// @version      1.4.6
+// @version      1.4.7
 // @description  Ad-free, app-like m.youtube.com for iPhone Safari
 // @match        *://m.youtube.com/*
 // @run-at       document-start
@@ -309,6 +309,7 @@ var CT_CONFIG = {
     return now - pausedAt < PENDING_MS && pausedAt - user >= USER_MS;
   }
   var FS_REPEAT_MS = 1e4;
+  var FS_PROBE_MS = 250;
   function fsLockResume({ paused, ended, raf, focus, pausedAt, lastUserAt: user, lastAutoAt = 0 }) {
     if (!paused || ended || pausedAt - lastAutoAt < FS_REPEAT_MS) return false;
     return raf === 0 && focus === false && pausedAt - user >= USER_MS;
@@ -392,7 +393,7 @@ var CT_CONFIG = {
       let done = false;
       const tick = () => {
         raf++;
-        if (Date.now() - at < 1e3) win.requestAnimationFrame(tick);
+        if (Date.now() - at < FS_PROBE_MS) win.requestAnimationFrame(tick);
       };
       win.requestAnimationFrame(tick);
       const decide = (early) => {
@@ -411,7 +412,7 @@ var CT_CONFIG = {
       };
       fsPending = { at, decide };
       if (lockBlur({ pausedAt: at, blurAt })) win.setTimeout(() => decide(true), 0);
-      win.setTimeout(() => decide(false), 1e3);
+      win.setTimeout(() => decide(false), FS_PROBE_MS);
     };
     const life = (e) => {
       rlog("life", { t: e.type, h: realHidden(), focus: realFocus() });
@@ -1829,7 +1830,7 @@ ytm-app { padding-bottom: ${b + BAR_H}px !important; }`;
     if (new URLSearchParams(location.search).get("cleantube") === "off") return;
     const config = loadConfig(typeof CT_CONFIG !== "undefined" ? CT_CONFIG : void 0);
     const late = document.readyState !== "loading" || !!window.ytInitialPlayerResponse;
-    const version = true ? "1.4.6" : "?";
+    const version = true ? "1.4.7" : "?";
     if (!inFrame()) {
       safe("remotelog", () => {
         const nav = performance.getEntriesByType ? performance.getEntriesByType("navigation")[0] : null;

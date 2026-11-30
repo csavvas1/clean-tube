@@ -26,6 +26,8 @@ export function resumeOnHide({ paused, ended, pausedAt, now, lastUserAt: user })
 }
 
 const FS_REPEAT_MS = 10000;
+// A lit screen draws ~15 frames in 250ms; a locked one draws none.
+const FS_PROBE_MS = 250;
 
 // Locking from native fullscreen never fires visibilitychange; a page that stopped drawing and lost focus is the tell.
 // One auto-resume per 10s, so a deliberate second pause is never fought.
@@ -97,7 +99,7 @@ export function installVisibilityOverride(win) {
     probed = { v, at };
     let raf = 0;
     let done = false;
-    const tick = () => { raf++; if (Date.now() - at < 1000) win.requestAnimationFrame(tick); };
+    const tick = () => { raf++; if (Date.now() - at < FS_PROBE_MS) win.requestAnimationFrame(tick); };
     win.requestAnimationFrame(tick);
     const decide = (early) => {
       if (done) return;
@@ -111,7 +113,7 @@ export function installVisibilityOverride(win) {
     };
     fsPending = { at, decide };
     if (lockBlur({ pausedAt: at, blurAt })) win.setTimeout(() => decide(true), 0);
-    win.setTimeout(() => decide(false), 1000);
+    win.setTimeout(() => decide(false), FS_PROBE_MS);
   };
   const life = (e) => { rlog('life', { t: e.type, h: realHidden(), focus: realFocus() }); rflush(); };
   win.addEventListener('pagehide', life, true);
