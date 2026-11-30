@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean Tube
 // @namespace    https://github.com/csavvas1/clean-tube
-// @version      1.4.5
+// @version      1.4.6
 // @description  Ad-free, app-like m.youtube.com for iPhone Safari
 // @match        *://m.youtube.com/*
 // @run-at       document-start
@@ -313,6 +313,10 @@ var CT_CONFIG = {
     if (!paused || ended || pausedAt - lastAutoAt < FS_REPEAT_MS) return false;
     return raf === 0 && focus === false && pausedAt - user >= USER_MS;
   }
+  function lockBlur({ pausedAt, blurAt }) {
+    const d = blurAt - pausedAt;
+    return d >= -500 && d <= 700;
+  }
   function installKeepAlive(win) {
     win.setInterval(() => {
       win._lact = Date.now();
@@ -380,26 +384,34 @@ var CT_CONFIG = {
     let blurAt = 0;
     let probed = null;
     let lastAutoAt = 0;
+    let fsPending = null;
     const probe2 = (v) => {
       const at = Date.now();
       probed = { v, at };
       let raf = 0;
+      let done = false;
       const tick = () => {
         raf++;
         if (Date.now() - at < 1e3) win.requestAnimationFrame(tick);
       };
       win.requestAnimationFrame(tick);
-      setTimeout(() => {
+      const decide = (early) => {
+        if (done) return;
+        done = true;
+        fsPending = null;
         const focus = realFocus();
-        const go = fsLockResume({ paused: v.paused, ended: v.ended, raf, focus, pausedAt: at, lastUserAt, lastAutoAt });
-        rlog("fs-probe", { raf, blur: blurAt >= at - 1e3 ? blurAt - at : null, focus, paused: v.paused, pm: v.webkitPresentationMode || null, act: go ? "resume" : "keep" });
+        const go = fsLockResume({ paused: v.paused, ended: v.ended, raf: early ? 0 : raf, focus, pausedAt: at, lastUserAt, lastAutoAt });
+        rlog("fs-probe", { raf, early, blur: blurAt >= at - 1e3 ? blurAt - at : null, focus, paused: v.paused, pm: v.webkitPresentationMode || null, act: go ? "resume" : "keep" });
         if (go) {
           lastAutoAt = Date.now();
           interrupted = v;
-          resume(v, "fslock");
+          resume(v, early ? "fslock-blur" : "fslock");
         }
         rflush();
-      }, 1e3);
+      };
+      fsPending = { at, decide };
+      if (lockBlur({ pausedAt: at, blurAt })) win.setTimeout(() => decide(true), 0);
+      win.setTimeout(() => decide(false), 1e3);
     };
     const life = (e) => {
       rlog("life", { t: e.type, h: realHidden(), focus: realFocus() });
@@ -416,6 +428,7 @@ var CT_CONFIG = {
       if (e.type === "blur" && e.target === win) {
         blurAt = Date.now();
         life(e);
+        if (fsPending && lockBlur({ pausedAt: fsPending.at, blurAt })) fsPending.decide(true);
       }
       if (e.type !== "blur") {
         rlog("vis", { h: realHidden(), ip: interrupted ? interrupted.paused : null });
@@ -1816,7 +1829,7 @@ ytm-app { padding-bottom: ${b + BAR_H}px !important; }`;
     if (new URLSearchParams(location.search).get("cleantube") === "off") return;
     const config = loadConfig(typeof CT_CONFIG !== "undefined" ? CT_CONFIG : void 0);
     const late = document.readyState !== "loading" || !!window.ytInitialPlayerResponse;
-    const version = true ? "1.4.5" : "?";
+    const version = true ? "1.4.6" : "?";
     if (!inFrame()) {
       safe("remotelog", () => {
         const nav = performance.getEntriesByType ? performance.getEntriesByType("navigation")[0] : null;

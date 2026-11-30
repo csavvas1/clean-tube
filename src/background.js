@@ -34,6 +34,12 @@ export function fsLockResume({ paused, ended, raf, focus, pausedAt, lastUserAt: 
   return raf === 0 && focus === false && pausedAt - user >= USER_MS;
 }
 
+// The lock blurs the window ~150ms after its pause, so a blur that close stands in for the 1s dark-screen probe.
+export function lockBlur({ pausedAt, blurAt }) {
+  const d = blurAt - pausedAt;
+  return d >= -500 && d <= 700;
+}
+
 // YouTube's "still watching?" check compares now against _lact, its last user-activity stamp.
 export function installKeepAlive(win) {
   win.setInterval(() => { win._lact = Date.now(); }, 30000);
@@ -85,19 +91,27 @@ export function installVisibilityOverride(win) {
   let blurAt = 0;
   let probed = null;
   let lastAutoAt = 0;
+  let fsPending = null;
   const probe = (v) => {
     const at = Date.now();
     probed = { v, at };
     let raf = 0;
+    let done = false;
     const tick = () => { raf++; if (Date.now() - at < 1000) win.requestAnimationFrame(tick); };
     win.requestAnimationFrame(tick);
-    setTimeout(() => {
+    const decide = (early) => {
+      if (done) return;
+      done = true;
+      fsPending = null;
       const focus = realFocus();
-      const go = fsLockResume({ paused: v.paused, ended: v.ended, raf, focus, pausedAt: at, lastUserAt, lastAutoAt });
-      rlog('fs-probe', { raf, blur: blurAt >= at - 1000 ? blurAt - at : null, focus, paused: v.paused, pm: v.webkitPresentationMode || null, act: go ? 'resume' : 'keep' });
-      if (go) { lastAutoAt = Date.now(); interrupted = v; resume(v, 'fslock'); }
+      const go = fsLockResume({ paused: v.paused, ended: v.ended, raf: early ? 0 : raf, focus, pausedAt: at, lastUserAt, lastAutoAt });
+      rlog('fs-probe', { raf, early, blur: blurAt >= at - 1000 ? blurAt - at : null, focus, paused: v.paused, pm: v.webkitPresentationMode || null, act: go ? 'resume' : 'keep' });
+      if (go) { lastAutoAt = Date.now(); interrupted = v; resume(v, early ? 'fslock-blur' : 'fslock'); }
       rflush();
-    }, 1000);
+    };
+    fsPending = { at, decide };
+    if (lockBlur({ pausedAt: at, blurAt })) win.setTimeout(() => decide(true), 0);
+    win.setTimeout(() => decide(false), 1000);
   };
   const life = (e) => { rlog('life', { t: e.type, h: realHidden(), focus: realFocus() }); rflush(); };
   win.addEventListener('pagehide', life, true);
@@ -107,7 +121,11 @@ export function installVisibilityOverride(win) {
   doc.addEventListener('resume', life, true);
 
   const swallow = (e) => {
-    if (e.type === 'blur' && e.target === win) { blurAt = Date.now(); life(e); }
+    if (e.type === 'blur' && e.target === win) {
+      blurAt = Date.now();
+      life(e);
+      if (fsPending && lockBlur({ pausedAt: fsPending.at, blurAt })) fsPending.decide(true);
+    }
     if (e.type !== 'blur') {
       rlog('vis', { h: realHidden(), ip: interrupted ? interrupted.paused : null });
       if (realHidden()) {

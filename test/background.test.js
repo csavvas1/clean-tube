@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { shouldResume, resumeOnHide, fsLockResume, claimActions, autoplayId, goNext, goPrevious, installKeepAlive, youThereButton, YOU_THERE_DIALOGS, YOU_THERE_RENDERERS } from '../src/background.js';
+import { shouldResume, resumeOnHide, fsLockResume, lockBlur, claimActions, autoplayId, goNext, goPrevious, installKeepAlive, youThereButton, YOU_THERE_DIALOGS, YOU_THERE_RENDERERS } from '../src/background.js';
 
 const base = { ended: false, now: 10000, lastUserAt: 0, hidden: true, hiddenAt: 9900 };
 
@@ -67,6 +67,19 @@ test('fsLockResume: user pause or finished video is kept', () => {
 test('fsLockResume: second pause soon after an auto-resume is kept, so a tap on the native pause button still works', () => {
   assert.equal(fsLockResume({ ...lock, lastAutoAt: 12000 }), false);
   assert.equal(fsLockResume({ ...lock, lastAutoAt: 1000 }), true);
+});
+
+test('lockBlur: window blur right after a fullscreen pause decides early', () => {
+  assert.equal(lockBlur({ pausedAt: 12319, blurAt: 12470 }), true);
+});
+
+test('lockBlur: blur just before the pause also counts', () => {
+  assert.equal(lockBlur({ pausedAt: 12319, blurAt: 12100 }), true);
+});
+
+test('lockBlur: unrelated blur long before or after waits for the full probe', () => {
+  assert.equal(lockBlur({ pausedAt: 12319, blurAt: 5000 }), false);
+  assert.equal(lockBlur({ pausedAt: 12319, blurAt: 13500 }), false);
 });
 
 test('installKeepAlive keeps the last-activity stamp fresh', () => {
